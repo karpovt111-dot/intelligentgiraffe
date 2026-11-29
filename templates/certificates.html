@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="list-section">
+    <header class="section-header">
+        <h1 class="section-title">Мои сертификаты</h1>
+        <p class="section-subtitle">Здесь собраны все ваши награды за олимпиады.</p>
+    </header>
+
+    {% if not has_any_results %}
+        <!-- Если нет ни одного результата -->
+        <div class="empty-state">
+            <div class="empty-icon">🎖️</div>
+            <p style="font-size: 18px; margin-bottom: 20px;">У вас пока нет сертификатов. Чтобы получить первый, пройдите любую олимпиаду!</p>
+            <a href="/olympiads" class="btn btn-primary">🏆 Перейти к олимпиадам</a>
+        </div>
+    {% else %}
+        <!-- Если есть результаты -->
+        <div class="certificates-grid">
+            {% for cert in certificates %}
+                <div class="certificate-card cert-{{ 'gold' if cert.percent >= 90 else ('silver' if cert.percent >= 70 else 'bronze') }}"
+                     style="cursor: default; text-decoration: none;">
+                    
+                    <!-- Иконка медали -->
+                    <div class="certificate-medal">
+                        {% if cert.percent >= 90 %}🥇
+                        {% elif cert.percent >= 70 %}🥈
+                        {% elif cert.percent >= 50 %}🥉
+                        {% else %}📄{% endif %}
+                    </div>
+                    
+                    <!-- Название олимпиады -->
+                    <div class="certificate-subject">{{ cert.subject }}</div>
+                    <div class="certificate-grade">{{ cert.grade }} класс</div>
+                    <div class="certificate-percent">{{ cert.percent }}%</div>
+                    <div class="certificate-date">{{ cert.completed_at.strftime('%d.%m.%Y') }}</div>
+
+                    <!-- Кнопки действий -->
+                    <div style="margin-top: 16px; width: 100%;">
+                        {% if cert.can_download %}
+                            <!-- Если оплачен и пройден -->
+                            <a href="/certificate/{{ cert.filename }}" class="btn btn-sm btn-primary" style="width: 100%; text-decoration: none;">
+                                Открыть сертификат
+                            </a>
+                        {% elif cert.percent >= 50 and not cert.is_paid %}
+                            <!-- Если пройден, но не оплачен -->
+                            <div style="font-size: 12px; color: var(--muted); margin-bottom: 8px;">Сертификат не оплачен</div>
+                            <a href="/olympiads/buy?filename={{ cert.filename }}&correct={{ cert.order.correct if cert.order else 0 }}&total={{ cert.order.total if cert.order else 0 }}" 
+                               class="btn btn-sm btn-outline" style="width: 100%; text-decoration: none; border-color: var(--primary); color: var(--primary);">
+                                Купить за 300 ₽
+                            </a>
+                            <!-- Внимание: ссылка выше требует данных correct/total. 
+                                 Если данных нет, лучше вести просто на страницу олимпиады -->
+                        {% else %}
+                            <!-- Если пройден меньше чем на 50% -->
+                            <div style="font-size: 13px; color: var(--danger); font-weight: 600;">
+                                Нужно 50%+ для сертификата
+                            </div>
+                        {% endif %}
+                    </div>
+                </div>
+            {% endfor %}
+        </div>
+    {% endif %}
+</section>
+{% endblock %}
