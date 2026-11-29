@@ -81,7 +81,6 @@ class Order(Base):
     user = relationship("User", back_populates="orders")
 
 def init_db():
-    # ВРЕМЕННО: удаляем старые таблицы
-    Base.metadata.drop_all(bind=engine) 
-    # Создаем новые
+    # Создаем таблицы, если их нет
     Base.metadata.create_all(bind=engine)
+    
