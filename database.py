@@ -22,7 +22,24 @@ if "sslmode" not in DATABASE_URL:
 # Отладочный вывод (будет виден в логах)
 print(f"DEBUG: Connecting to DB with URL starting with: {DATABASE_URL[:20]}...")
 
-engine = create_engine(DATABASE_URL)
+engine = create_engine(
+    DATABASE_URL,
+    # --- Ключевые настройки для стабильности ---
+    pool_pre_ping=True,       # Проверять соединение перед каждым использованием (лечит "отключения")
+    pool_recycle=240,         # Принудительно обновлять соединения каждые 4 минуты (до того, как Neon "уснет")
+    pool_size=2,              # Маленький пул для serverless (Vercel)
+    max_overflow=0,           # Без "переполнения", чтобы не создавать лишние соединения
+    pool_timeout=10,          # Быстрый таймаут, чтобы не ждать вечно
+    # --- Дополнительные параметры для надежности ---
+    connect_args={
+        "connect_timeout": 10,
+        "keepalives": 1,
+        "keepalives_idle": 60,
+        "keepalives_interval": 10,
+        "keepalives_count": 5,
+    }
+)
+
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 Base = declarative_base()
 
