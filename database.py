@@ -81,6 +81,7 @@ class Order(Base):
     user = relationship("User", back_populates="orders")
 
 def init_db():
-    print("DEBUG: Creating tables in PostgreSQL...")
+    # ВРЕМЕННО: удаляем старые таблицы
+    Base.metadata.drop_all(bind=engine) 
+    # Создаем новые
     Base.metadata.create_all(bind=engine)
-    print("DEBUG: Tables created successfully.")
