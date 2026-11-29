@@ -1008,8 +1008,59 @@ def publications(request: Request, db: Session = Depends(get_db)):
 
 @app.get("/certificates", response_class=HTMLResponse)
 def certificates(request: Request, db: Session = Depends(get_db)):
-    return render_info(request, db, "Сертификаты",
-                       "Сертификаты участника.", "certificates")
+    user = get_current_user(request, db)
+    if not user:
+        return RedirectResponse("/login?next=/certificates", status_code=303)
+
+    # 1. Получаем все результаты олимпиад пользователя
+    results = (db.query(OlympiadResult)
+               .filter(OlympiadResult.user_id == user.id)
+               .order_by(OlympiadResult.completed_at.desc())
+               .all())
+
+    # 2. Получаем все оплаченные заказы пользователя
+    orders = (db.query(Order)
+              .filter(Order.user_id == user.id, Order.status == "paid")
+              .all())
+    
+    # Создаем словарь: filename -> order
+    paid_orders = {o.result_id: o for o in orders}
+
+    certificates_list = []
+    for r in results:
+        # Ищем, есть ли оплаченный заказ на этот результат
+        order = paid_orders.get(r.id)
+        
+        # Если результат меньше 50%, сертификат не положен (по вашей логике)
+        pct = round((r.correct / r.total) * 100) if r.total else 0
+        
+        cert_data = {
+            "filename": r.filename,
+            "subject": r.subject or r.filename,
+            "grade": r.grade,
+            "percent": pct,
+            "completed_at": r.completed_at,
+            "is_paid": order is not None,
+            "order": order,
+            "can_download": pct >= 50 and order is not None
+        }
+        certificates_list.append(cert_data)
+
+    # Если сертификатов (результатов) нет вообще
+    if not certificates_list:
+        return render(request, "certificates.html", {
+            "current_user": user,
+            "page_title": "Сертификаты",
+            "certificates": [],
+            "has_any_results": False,
+        })
+
+    return render(request, "certificates.html", {
+        "current_user": user,
+        "page_title": "Сертификаты",
+        "certificates": certificates_list,
+        "has_any_results": True,
+    })
 
 
 @app.get("/preparation", response_class=HTMLResponse)
