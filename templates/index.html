@@ -20,37 +20,17 @@
             </div>
         {% else %}
             <div class="hero-actions">
-                <a href="/register" class="btn btn-primary btn-lg">Начать бесплатно</a>
+                <a href="/register" class="btn btn-primary btn-lg">Начать</a>
                 <a href="/login" class="btn btn-outline btn-lg">Войти</a>
             </div>
         {% endif %}
     </div>
-
-    <div class="hero-stats">
-        <div class="hero-stat">
-            <div class="hero-stat-value">15</div>
-            <div class="hero-stat-label">олимпиад</div>
-        </div>
-        <div class="hero-stat">
-            <div class="hero-stat-value">5</div>
-            <div class="hero-stat-label">предметов</div>
-        </div>
-        <div class="hero-stat">
-            <div class="hero-stat-value">1–11</div>
-            <div class="hero-stat-label">классы</div>
-        </div>
-        <div class="hero-stat">
-            <div class="hero-stat-value">15 000+</div>
-            <div class="hero-stat-label">участников</div>
-        </div>
-    </div>
 </section>
 
-<!-- Текст из документа -->
+<!-- Приветствие -->
 <section class="section-how">
     <div style="max-width: 900px; margin: 0 auto;">
         <h2 class="section-heading">Приветствие участникам</h2>
-        
         <div style="font-size: 16px; line-height: 1.8; color: var(--text-2); margin-top: 30px;">
             <p style="margin-bottom: 20px;">
                 Уважаемые участники всероссийской олимпиады «Интеллектуальный жирафик» — одного из 
@@ -60,20 +40,14 @@
                 увлекательный вызов, кто не побоялся проверить себя, свои знания и свою смекалку, кто готов 
                 шагнуть навстречу новым открытиям и неожиданным вопросам!
             </p>
-            <p style="margin-bottom: 20px;">
-                Мы приветствуем Вас с искренней радостью и с глубоким уважением к Вашему любопытству, 
-                Вашей настойчивости и Вашему желанию узнавать новое, ведь именно из таких маленьких шагов — 
-                из каждого решённого задания, каждой угаданной закономерности, каждой честно заработанной 
-                победы — складывается большая любовь к знанию, которая остаётся с человеком на всю жизнь.
-            </p>
         </div>
     </div>
 </section>
 
+<!-- Цель -->
 <section class="section-how" style="margin-top: 48px;">
     <div style="max-width: 900px; margin: 0 auto;">
         <h2 class="section-heading">Цель проведения олимпиады</h2>
-        
         <div style="font-size: 16px; line-height: 1.8; color: var(--text-2); margin-top: 30px;">
             <p style="margin-bottom: 20px;">
                 Цель проведения олимпиады — не просто проверить, кто из участников лучше помнит школьную 
@@ -88,43 +62,27 @@
                 собственным опытом понимания того, что мир упорядочен: что в нём действуют законы и 
                 закономерности, что хаос и случайность отступают перед внимательным взглядом.
             </p>
-            <p style="margin-bottom: 20px;">
-                А раз мир постижим, то он предсказуем для человека: значит, на него можно опереться, 
-                его можно предвидеть, к нему можно подготовиться, в нём можно действовать осмысленно и 
-                смело, не боясь завтрашнего дня, не теряясь перед непонятным, не опуская руки перед задачей, 
-                которая сперва кажется неприступной.
-            </p>
-            <p style="margin-bottom: 20px;">
-                И наконец, неотъемлемой частью этой цели является широкая и искренняя пропаганда научных 
-                знаний — не сухое заучивание формул и дат, а живое, увлекательное, заразительное 
-                распространение научного взгляда на мир, при котором каждый вопрос превращается в 
-                маленькое исследование, каждый ответ — в открытие, а каждый участник — в человека, 
-                который знает, что думать, спрашивать и сомневаться не только не стыдно, но и 
-                по-настоящему интересно, почётно и радостно.
-            </p>
         </div>
     </div>
 </section>
 
-<section class="section-how" style="margin-top: 48px;">
+<!-- Прайс-лист -->
+<section class="section-how" style="margin-top: 48px; margin-bottom: 64px;">
     <div style="max-width: 900px; margin: 0 auto;">
-        <h2 class="section-heading">Награды</h2>
-        
-        <div style="font-size: 16px; line-height: 1.8; color: var(--text-2); margin-top: 30px;">
-            <p style="margin-bottom: 20px;">
-                По результатам олимпиады все участники могут получить <strong>сертификат участника</strong>, 
-                участники, показавшие лучшие результаты, получают <strong>дипломы первой, второй и третьей степени</strong>.
-            </p>
+        <h2 class="section-heading">Прайс-лист</h2>
+        <div class="features" style="grid-template-columns: 1fr 1fr; max-width: 600px; margin: 40px auto 0; text-align: center;">
+            <div class="feature-card" style="padding: 30px;">
+                <div class="feature-icon" style="margin: 0 auto 16px;">🎖️</div>
+                <h3 style="font-size: 18px; margin-bottom: 10px;">Сертификат</h3>
+                <div style="font-size: 28px; font-weight: 900; color: var(--primary-dark);">120 ₽</div>
+            </div>
+            <div class="feature-card" style="padding: 30px; border-color: var(--primary);">
+                <div class="feature-icon" style="margin: 0 auto 16px;">🏆</div>
+                <h3 style="font-size: 18px; margin-bottom: 10px;">Диплом</h3>
+                <div style="font-size: 28px; font-weight: 900; color: var(--primary-dark);">150 ₽</div>
+            </div>
         </div>
     </div>
 </section>
-
-{% if not current_user %}
-<section class="cta-final" style="margin-top: 64px;">
-    <h2>Готовы проверить себя?</h2>
-    <p>Регистрация занимает 30 секунд и ничего не стоит.</p>
-    <a href="/register" class="btn btn-primary btn-lg">Начать бесплатно →</a>
-</section>
-{% endif %}
 
 {% endblock %}
