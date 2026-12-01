@@ -13,15 +13,17 @@
         <div class="profile-hero-avatar">{{ current_user.full_name[0]|upper }}</div>
         <div class="profile-hero-info">
             <h1 class="profile-hero-name">{{ current_user.full_name }}</h1>
-            <div class="profile-hero-nick">@{{ current_user.username }}</div>
+            <div class="profile-hero-nick" style="display: flex; align-items: center; gap: 10px;">
+                @{{ current_user.username }}
+                <button onclick="copyNick()" class="btn btn-sm btn-outline" style="padding: 2px 8px; font-size: 12px; border-radius: 6px;" title="Скопировать ник">
+                    📋 Копировать
+                </button>
+            </div>
             <div class="profile-hero-badges">
                 <span class="profile-badge profile-badge-grade">{{ current_user.grade }} класс</span>
                 <span class="profile-badge">🦒 с нами {{ days_with_us }} дн.</span>
                 <span class="profile-badge profile-badge-streak">🔥 серия {{ stats.streak_days }} дн.</span>
             </div>
-        </div>
-        <div class="profile-hero-cta">
-            <a href="#settings" class="btn btn-outline">⚙️ Настройки</a>
         </div>
     </div>
 
@@ -64,12 +66,11 @@
             {% if passed_olympiads %}
                 <div class="results-table">
                     {% for p in passed_olympiads %}
-                        <div class="result-row {% if p.passed %}result-passed{% else %}result-failed{% endif %}">
+                        <div class="result-row result-passed">
                             <div class="result-icon">
                                 {% if p.percent >= 90 %}🥇
                                 {% elif p.percent >= 70 %}🥈
-                                {% elif p.passed %}🥉
-                                {% else %}📄{% endif %}
+                                {% else %}🥉{% endif %}
                             </div>
                             <div class="result-info">
                                 <div class="result-title">
@@ -84,11 +85,7 @@
                                 <span class="result-fraction">{{ p.correct }}/{{ p.total }}</span>
                             </div>
                             <div class="result-actions">
-                                {% if p.passed %}
-                                    <a href="/certificate/{{ p.filename }}" class="btn btn-sm btn-primary">🎖️ Сертификат</a>
-                                {% else %}
-                                    <span class="result-locked">нужно 50%+</span>
-                                {% endif %}
+                                <a href="/certificate/{{ p.filename }}" class="btn btn-sm btn-primary">🎖️ Награда</a>
                             </div>
                         </div>
                     {% endfor %}
@@ -97,6 +94,12 @@
                 <div class="empty-state">
                     <div class="empty-icon">🏆</div>
                     <p>Вы ещё не проходили олимпиады. <a href="/olympiads">Начать первую →</a></p>
+                </div>
+            {% endif %}
+            
+            {% if has_no_available %}
+                <div class="alert alert-info" style="margin-top: 20px; text-align: center;">
+                    🎉 Поздравляем, вы прошли все доступные олимпиады!
                 </div>
             {% endif %}
         </div>
@@ -115,7 +118,6 @@
                                 <div class="course-title">{{ c.title }}</div>
                                 <div class="course-meta">
                                     Начат {{ c.first_visited_at.strftime('%d.%m.%Y') }}
-                                    · {{ c.visits }} визит{{ 'а' if c.visits in (2,3,4) else ('ов' if c.visits > 4 else '') }}
                                 </div>
                             </div>
                             <div class="course-arrow">→</div>
@@ -134,36 +136,49 @@
     <!-- ТАБ: ПОРТФОЛИО -->
     <div class="profile-tab-content" id="tab-portfolio">
         <div class="profile-block">
-            <h2 class="profile-block-title">Портфолио · Сертификаты</h2>
+            <h2 class="profile-block-title" style="margin-bottom: 10px;">🎖️ Сертификаты</h2>
             {% if certificates %}
-                <div class="certificates-grid">
+                <div class="certificates-grid" style="margin-bottom: 40px;">
                     {% for cert in certificates %}
-                        <a href="/certificate/{{ cert.filename }}" class="certificate-card cert-{{ 'gold' if cert.percent >= 90 else ('silver' if cert.percent >= 70 else 'bronze') }}">
-                            <div class="certificate-medal">
-                                {% if cert.percent >= 90 %}🥇
-                                {% elif cert.percent >= 70 %}🥈
-                                {% else %}🥉{% endif %}
-                            </div>
+                        <div class="certificate-card cert-bronze">
+                            <div class="certificate-medal">🎖️</div>
                             <div class="certificate-subject">{{ cert.subject }}</div>
                             <div class="certificate-grade">{{ cert.grade }} класс</div>
-                            <div class="certificate-percent">{{ cert.percent }}%</div>
                             <div class="certificate-date">{{ cert.date.strftime('%d.%m.%Y') }}</div>
-                            <div class="certificate-action">Открыть сертификат →</div>
-                        </a>
+                            <div style="margin-top: 10px; width: 100%;">
+                                <a href="/olympiads/buy?filename={{ cert.filename }}&correct={{ cert.correct }}&total={{ cert.total }}" class="btn btn-sm btn-primary" style="width: 100%; text-decoration: none;">Купить</a>
+                            </div>
+                        </div>
                     {% endfor %}
                 </div>
             {% else %}
-                <div class="empty-state">
-                    <div class="empty-icon">🎖️</div>
-                    <p>Пока нет сертификатов. Пройдите олимпиаду на 50%+ чтобы получить первый!</p>
+                <p style="color: var(--muted); margin-bottom: 30px;">Сертификатов пока нет.</p>
+            {% endif %}
+
+            <h2 class="profile-block-title" style="margin-bottom: 10px;">🏆 Дипломы</h2>
+            {% if diplomas %}
+                <div class="certificates-grid">
+                    {% for cert in diplomas %}
+                        <div class="certificate-card cert-gold">
+                            <div class="certificate-medal">🏆</div>
+                            <div class="certificate-subject">{{ cert.subject }}</div>
+                            <div class="certificate-grade">{{ cert.grade }} класс</div>
+                            <div class="certificate-date">{{ cert.date.strftime('%d.%m.%Y') }}</div>
+                            <div style="margin-top: 10px; width: 100%;">
+                                <a href="/olympiads/buy?filename={{ cert.filename }}&correct={{ cert.correct }}&total={{ cert.total }}" class="btn btn-sm btn-primary" style="width: 100%; text-decoration: none;">Купить</a>
+                            </div>
+                        </div>
+                    {% endfor %}
                 </div>
+            {% else %}
+                <p style="color: var(--muted);">Дипломов пока нет.</p>
             {% endif %}
         </div>
     </div>
 
     <!-- ТАБ: ДОСТИЖЕНИЯ -->
     <div class="profile-tab-content" id="tab-achievements">
-        <div class="profile-block">
+        <div class="profile-block" style="position: relative;">
             <h2 class="profile-block-title">Ваши достижения</h2>
             {% if achievements %}
                 <div class="achievements-grid">
@@ -181,6 +196,10 @@
                     <p>Пока нет достижений. Пройдите олимпиаду, чтобы получить первое!</p>
                 </div>
             {% endif %}
+            
+            <div style="text-align: right; margin-top: 20px;">
+                <a href="/achievements" class="btn btn-outline">Все достижения →</a>
+            </div>
         </div>
     </div>
 
@@ -255,6 +274,7 @@
 </section>
 
 <script>
+    // Вкладки
     (function () {
         var tabs = document.querySelectorAll('.profile-tab');
         tabs.forEach(function (tab) {
@@ -280,5 +300,16 @@
             });
         }
     })();
+
+    // Копирование ника
+    function copyNick() {
+        var nick = "@{{ current_user.username }}";
+        navigator.clipboard.writeText(nick).then(function() {
+            // Можно добавить всплывающее уведомление
+            alert("Ник скопирован: " + nick);
+        }).catch(function(err) {
+            console.error('Ошибка копирования: ', err);
+        });
+    }
 </script>
 {% endblock %}
