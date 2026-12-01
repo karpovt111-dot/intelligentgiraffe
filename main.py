@@ -1110,4 +1110,72 @@ def about_page(request: Request, db: Session = Depends(get_db)):
         "page_title": "О нас",
     })
 
+
+@app.get("/achievements", response_class=HTMLResponse)
+def all_achievements(request: Request, db: Session = Depends(get_db)):
+    user = get_current_user(request, db)
+    if not user:
+        return RedirectResponse("/login?next=/achievements", status_code=303)
+
+    stats = compute_stats(user, db)
+    
+    # Здесь мы собираем ВСЕ возможные достижения (как в профиле)
+    # В идеале это вынести в отдельную функцию, но для простоты продублируем
+    all_ach = []
+    
+    # --- Достижения за олимпиады ---
+    if stats["olympiads_done"] >= 1:
+        all_ach.append({"icon": "🎉", "title": "Первый шаг", "desc": "Пройдена первая олимпиада", "unlocked": True})
+    else:
+        all_ach.append({"icon": "🎉", "title": "Первый шаг", "desc": "Пройдена первая олимпиада", "unlocked": False})
+        
+    if stats["olympiads_done"] >= 5:
+        all_ach.append({"icon": "🥉", "title": "Первые шаги", "desc": "Пройдено 5 олимпиад", "unlocked": True})
+    else:
+        all_ach.append({"icon": "🥉", "title": "Первые шаги", "desc": "Пройдено 5 олимпиад", "unlocked": False})
+
+    if stats["olympiads_done"] >= 10:
+        all_ach.append({"icon": "🥈", "title": "Уверенный старт", "desc": "Пройдено 10 олимпиад", "unlocked": True})
+    else:
+        all_ach.append({"icon": "🥈", "title": "Уверенный старт", "desc": "Пройдено 10 олимпиад", "unlocked": False})
+
+    if stats["olympiads_done"] >= 15:
+        all_ach.append({"icon": "🥇", "title": "Опытный боец", "desc": "Пройдено 15 олимпиад", "unlocked": True})
+    else:
+        all_ach.append({"icon": "🥇", "title": "Опытный боец", "desc": "Пройдено 15 олимпиад", "unlocked": False})
+
+    # --- Достижения за задачи ---
+    if stats["tasks_solved"] >= 50:
+        all_ach.append({"icon": "💯", "title": "Полтинник", "desc": "Решено 50 задач", "unlocked": True})
+    else:
+        all_ach.append({"icon": "💯", "title": "Полтинник", "desc": "Решено 50 задач", "unlocked": False})
+
+    if stats["tasks_solved"] >= 100:
+        all_ach.append({"icon": "🏅", "title": "Сотка", "desc": "Решено 100 задач", "unlocked": True})
+    else:
+        all_ach.append({"icon": "🏅", "title": "Сотка", "desc": "Решено 100 задач", "unlocked": False})
+
+    # --- Достижения за серию ---
+    if stats["streak_days"] >= 3:
+        all_ach.append({"icon": "🔥", "title": "Три дня подряд", "desc": "3 дня активности подряд", "unlocked": True})
+    else:
+        all_ach.append({"icon": "🔥", "title": "Три дня подряд", "desc": "3 дня активности подряд", "unlocked": False})
+
+    if stats["streak_days"] >= 7:
+        all_ach.append({"icon": "⚡", "title": "Неделя подряд", "desc": "7 дней подряд", "unlocked": True})
+    else:
+        all_ach.append({"icon": "⚡", "title": "Неделя подряд", "desc": "7 дней подряд", "unlocked": False})
+
+    # --- Достижения за курсы и награды ---
+    if stats["courses_started"] >= 1:
+        all_ach.append({"icon": "📘", "title": "Первый курс", "desc": "Начат первый курс", "unlocked": True})
+    else:
+        all_ach.append({"icon": "📘", "title": "Первый курс", "desc": "Начат первый курс", "unlocked": False})
+
+    return render(request, "achievements.html", {
+        "current_user": user,
+        "page_title": "Все достижения",
+        "achievements": all_ach
+    })
+
 # https://chat.deepseek.com/share/22jvdiogf2xiy2v8jf
