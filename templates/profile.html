@@ -297,13 +297,10 @@
         }
     })();
 
-    // Копирование ника
+        // Копирование ника
     function copyNick() {
         var nick = "@{{ current_user.username }}";
-        navigator.clipboard.writeText(nick).then(function() {
-            // Можно заменить на всплывающее уведомление, если не нравится alert
-            alert("Ник скопирован: " + nick);
-        }).catch(function(err) {
+        navigator.clipboard.writeText(nick).catch(function(err) {
             console.error('Ошибка копирования: ', err);
         });
     }
