@@ -1,0 +1,26 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="list-section">
+    <header class="section-header">
+        <a href="/profile" class="btn btn-outline btn-sm" style="margin-bottom: 20px;">← Назад в профиль</a>
+        <h1 class="section-title">Все достижения</h1>
+        <p class="section-subtitle">Здесь собраны все возможные награды на платформе.</p>
+    </header>
+
+    <div class="achievements-grid" style="max-width: 900px; margin: 0 auto;">
+        {% for a in achievements %}
+            <div class="achievement-card {% if not a.unlocked %}achievement-locked{% endif %}" 
+                 style="{% if not a.unlocked %}opacity: 0.5; filter: grayscale(100%);{% endif %}">
+                <span class="achievement-icon">{{ a.icon }}</span>
+                <div class="achievement-title">{{ a.title }}</div>
+                <div class="achievement-desc">{{ a.desc }}</div>
+                {% if a.unlocked %}
+                    <div style="margin-top: 10px; color: var(--success); font-weight: 700; font-size: 12px;">✅ Получено</div>
+                {% else %}
+                    <div style="margin-top: 10px; color: var(--muted); font-weight: 700; font-size: 12px;">🔒 Не получено</div>
+                {% endif %}
+            </div>
+        {% endfor %}
+    </div>
+</section>
+{% endblock %}
