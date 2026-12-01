@@ -1098,8 +1098,11 @@ def preparation(request: Request, db: Session = Depends(get_db)):
 
 @app.get("/regulations", response_class=HTMLResponse)
 def regulations(request: Request, db: Session = Depends(get_db)):
-    return render_info(request, db, "Положения мероприятий",
-                       "Официальные положения.", "regulations")
+    user = get_current_user(request, db)
+    return render(request, "regulations.html", {
+        "current_user": user,
+        "page_title": "Положения мероприятий",
+    })
 
 
 @app.get("/about", response_class=HTMLResponse)
