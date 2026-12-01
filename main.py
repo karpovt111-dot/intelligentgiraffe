@@ -426,11 +426,25 @@ def profile_page(request: Request, saved: str = None, error: str = None,
     birth_str = user.birth_date.strftime("%d.%m.%Y") if user.birth_date else "—"
     days_with_us = (datetime.utcnow() - user.created_at).days if user.created_at else 0
 
+    # 1. Получаем список всех олимпиад (с учетом класса пользователя)
     all_olympiads = list_olympiads(user)
-    available_count = sum(1 for o in all_olympiads if o["available"])
+    
+    # 2. Получаем результаты пользователя, чтобы знать, что он уже проходил
+    user_results = (db.query(OlympiadResult)
+                    .filter(OlympiadResult.user_id == user.id)
+                    .all())
+    passed_filenames = {r.filename for r in user_results}
+
+    # 3. Считаем доступные: те, что в списке all_olympiads, но еще не пройдены
+    available_count = 0
+    for o in all_olympiads:
+        # Если олимпиада доступна по классу (o["available"] == True) и еще не пройдена
+        if o["available"] and o["filename"] not in passed_filenames:
+            available_count += 1
 
     stats = compute_stats(user, db)
 
+    # 4. Формируем лучшие результаты по каждому файлу
     best_by_file = {}
     for r in (db.query(OlympiadResult)
               .filter(OlympiadResult.user_id == user.id)
@@ -456,21 +470,33 @@ def profile_page(request: Request, saved: str = None, error: str = None,
             "total": r.total,
             "percent": pct,
             "completed_at": r.completed_at,
-            "passed": pct >= 50,
+            "passed": True, # Теперь всё, что в базе, считается пройденным
         })
     passed_olympiads.sort(key=lambda x: x["completed_at"], reverse=True)
 
-    certificates = [
-        {
+    # 5. Формируем списки для портфолио (делим на сертификаты и дипломы)
+    # Логика: если >= 70% - это диплом, иначе - сертификат.
+    # (В будущем здесь можно проверять наличие оплаты в таблице Order)
+    certificates_list = []
+    diplomas_list = []
+    
+    for p in passed_olympiads:
+        item = {
             "filename": p["filename"],
             "subject": p["subject"],
             "grade": p["grade"],
             "percent": p["percent"],
             "date": p["completed_at"],
+            "correct": p["correct"],
+            "total": p["total"]
         }
-        for p in passed_olympiads if p["passed"]
-    ]
+        # Условное разделение (настройте под свою логику наград)
+        if p["percent"] >= 70:
+            diplomas_list.append(item)
+        else:
+            certificates_list.append(item)
 
+    # 6. Курсы
     visits = (db.query(CourseVisit)
               .filter(CourseVisit.user_id == user.id)
               .order_by(CourseVisit.last_visited_at.desc())
@@ -486,6 +512,7 @@ def profile_page(request: Request, saved: str = None, error: str = None,
         for v in visits
     ]
 
+    # 7. Достижения
     achievements = []
     if stats["olympiads_done"] >= 1:
         achievements.append({"icon": "🎉", "title": "Первый шаг", "desc": "Пройдена первая олимпиада"})
@@ -505,10 +532,10 @@ def profile_page(request: Request, saved: str = None, error: str = None,
         achievements.append({"icon": "⚡", "title": "Неделя подряд", "desc": "7 дней подряд"})
     if stats["courses_started"] >= 1:
         achievements.append({"icon": "📘", "title": "Первый курс", "desc": "Начат первый курс"})
-    if len(certificates) >= 1:
-        achievements.append({"icon": "🎖️", "title": "Первый сертификат", "desc": "Получен первый сертификат"})
-    if len(certificates) >= 5:
-        achievements.append({"icon": "🏛️", "title": "Коллекционер", "desc": "5 сертификатов"})
+    if len(certificates_list) >= 1 or len(diplomas_list) >= 1:
+        achievements.append({"icon": "🎖️", "title": "Первый сертификат", "desc": "Получена первая награда"})
+    if len(certificates_list) + len(diplomas_list) >= 5:
+        achievements.append({"icon": "🏛️", "title": "Коллекционер", "desc": "5 наград"})
 
     success_message = "Изменения сохранены!" if saved else None
 
@@ -528,10 +555,12 @@ def profile_page(request: Request, saved: str = None, error: str = None,
         "recent_results": recent,
         "passed_olympiads": passed_olympiads,
         "courses_passed": courses_passed,
-        "certificates": certificates,
+        "certificates": certificates_list,
+        "diplomas": diplomas_list,
         "achievements": achievements,
         "success_message": success_message,
         "error_message": error,
+        "has_no_available": available_count == 0, # Флаг для поздравления
     })
 
 
