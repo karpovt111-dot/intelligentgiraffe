@@ -991,8 +991,6 @@ def certificate_page(filename: str, request: Request, db: Session = Depends(get_
 
     info = parse_olympiad_filename(filename)
     pct = round((result.correct / result.total) * 100) if result.total else 0
-    if pct < 50:
-        raise HTTPException(status_code=403, detail="Олимпиада не пройдена (нужно 50%+)")
 
     if pct >= 90:
         level, level_label = "gold", "Победитель"
