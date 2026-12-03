@@ -30,6 +30,14 @@ from certificate import generate_certificate, get_category
 import pymupdf
 
 
+import uuid
+from yookassa import Configuration, Payment
+
+# Настройка SDK из переменных окружения Vercel
+Configuration.account_id = os.getenv("YOOKASSA_SHOP_ID")
+Configuration.secret_key = os.getenv("YOOKASSA_SECRET_KEY")
+
+
 BASE_DIR = Path(__file__).parent
 OLYMPIADS_DIR = BASE_DIR / "olympiads"
 COURSES_DIR = BASE_DIR / "courses"
@@ -811,73 +819,74 @@ def olympiad_pay(
     total: int = Form(...),
     db: Session = Depends(get_db),
 ):
-    """Пока без реальной оплаты: сохраняет заказ и сразу отдаёт PDF.
-    Когда подключите ЮKassa — уберите генерацию PDF, ставьте status='pending'
-    и редиректьте на payment_url. PDF генерируйте в вебхуке."""
     user = get_current_user(request, db)
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-    # ФИО берём из профиля (не из формы)
-    participant_name = user.full_name or user.username
-
     cat = get_category(correct, total)
     info = parse_olympiad_filename(filename)
 
-    # 1. Сохраняем результат
+    # 1. Сохраняем результат (чтобы не потерять данные)
     result = OlympiadResult(
-        user_id=user.id,
-        filename=filename,
-        subject=info["subject"],
-        grade=info["grade"],
-        correct=correct,
-        total=total,
+        user_id=user.id, filename=filename, subject=info["subject"],
+        grade=info["grade"], correct=correct, total=total,
         completed_at=datetime.utcnow(),
     )
     db.add(result)
     db.commit()
     db.refresh(result)
 
-    # 2. Сохраняем заказ
+    # 2. Создаем заказ со статусом 'pending' (ожидает оплаты)
     order = Order(
-        user_id=user.id,
-        result_id=result.id,
-        award_key=cat["key"],
-        price=cat["price"],
-        participant_name=participant_name,
-        status="paid",  # TODO: для реальной оплаты — "pending"
-        paid_at=datetime.utcnow(),
+        user_id=user.id, result_id=result.id, award_key=cat["key"],
+        price=cat["price"], participant_name=user.full_name or user.username,
+        status="pending",  # Важно: НЕ paid
     )
     db.add(order)
     db.commit()
+    db.refresh(order)
 
-    touch_streak(user, db)
-    db.commit()
+    # 3. Создаем платеж в ЮKassa (тестовый режим)
+    idempotence_key = str(uuid.uuid4())  # Ключ, чтобы не создать два одинаковых платежа
+    payment = Payment.create({
+        "amount": {"value": f"{cat['price']}.00", "currency": "RUB"},
+        "confirmation": {
+            "type": "redirect",
+            "return_url": f"{os.getenv('BASE_URL')}/profile"  # Вернем в профиль
+        },
+        "capture": True,
+        "description": f"Оплата награды: {cat['title']}",
+        "metadata": {"order_id": order.id}  # Передаем ID заказа, чтобы найти его в вебхуке
+    }, idempotence_key)
 
-    # 3. Генерируем PDF
-    olympiad_name = info["title"] if info["subject"] else filename.replace(".html", "")
-    m = re.search(r"(\d+)\s*класс", str(olympiad_name or ""))
-    grade = f"{m.group(1)} класс" if m else ""
+    # 4. Перенаправляем пользователя на страницу оплаты
+    return RedirectResponse(payment.confirmation.confirmation_url, status_code=303)
 
-    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
-    tmp.close()
 
-    cat = generate_certificate(
-        username=participant_name,
-        olympiad_name=olympiad_name,
-        grade=grade,
-        correct=correct,
-        total=total,
-        output_path=Path(tmp.name),
-    )
-
-    # 4. Отдаём файл
-    return FileResponse(
-        tmp.name,
-        media_type="application/pdf",
-        filename=f"{cat['key']}_{user.username}.pdf",
-        background=BackgroundTask(lambda: os.unlink(tmp.name)),
-    )
+@app.post("/payments/yookassa/webhook")
+async def yookassa_webhook(request: Request, db: Session = Depends(get_db)):
+    # Получаем тело уведомления от ЮKassa
+    body = await request.json()
+    
+    # Нас интересует только успешная оплата
+    if body.get("event") == "payment.succeeded":
+        payment_object = body.get("object", {})
+        metadata = payment_object.get("metadata", {})
+        order_id = metadata.get("order_id")
+        
+        if order_id:
+            # Находим заказ в базе
+            order = db.query(Order).filter(Order.id == int(order_id)).first()
+            
+            # Если заказ существует и еще не оплачен
+            if order and order.status != "paid":
+                order.status = "paid"
+                order.paid_at = datetime.utcnow()
+                db.commit()
+                # Здесь можно добавить логирование или отправку email
+    
+    # ЮKassa ожидает ответ 200 OK, чтобы не повторять уведомление
+    return {"status": "ok"}
 
 
 @app.get("/olympiads/preview.png")
