@@ -865,29 +865,50 @@ def olympiad_pay(
 
 @app.post("/payments/yookassa/webhook")
 async def yookassa_webhook(request: Request, db: Session = Depends(get_db)):
-    # Получаем тело уведомления от ЮKassa
-    body = await request.json()
+    print("=== WEBHOOK RECEIVED ===")  # 1. Видим, что запрос дошел
     
-    # Нас интересует только успешная оплата
+    try:
+        body = await request.json()
+        print(f"Webhook Body: {body}")
+    except Exception as e:
+        print(f"Error parsing JSON: {e}")
+        return {"status": "error"}
+
     if body.get("event") == "payment.succeeded":
         payment_object = body.get("object", {})
         metadata = payment_object.get("metadata", {})
-        order_id = metadata.get("order_id")
+        order_id_raw = metadata.get("order_id")
         
-        if order_id:
-            # Находим заказ в базе
-            order = db.query(Order).filter(Order.id == int(order_id)).first()
-            
-            # Если заказ существует и еще не оплачен
-            if order and order.status != "paid":
-                order.status = "paid"
-                order.paid_at = datetime.utcnow()
-                db.commit()
-                # Здесь можно добавить логирование или отправку email
-    
-    # ЮKassa ожидает ответ 200 OK, чтобы не повторять уведомление
-    return {"status": "ok"}
+        print(f"Extracted order_id: {order_id_raw} (type: {type(order_id_raw)})")
 
+        if order_id_raw:
+            try:
+                # 2. Явно приводим к int (на случай, если пришло строкой)
+                order_id = int(order_id_raw)
+                print(f"Searching for order with ID: {order_id}")
+                
+                order = db.query(Order).filter(Order.id == order_id).first()
+                
+                if order:
+                    print(f"Order found! Current status: {order.status}")
+                    if order.status != "paid":
+                        order.status = "paid"
+                        order.paid_at = datetime.utcnow()
+                        db.commit()
+                        print(f"SUCCESS: Order {order_id} marked as PAID")
+                    else:
+                        print(f"Order {order_id} is already paid.")
+                else:
+                    print(f"ERROR: Order with ID {order_id} NOT FOUND in database.")
+                    
+            except Exception as e:
+                print(f"Exception during DB update: {e}")
+                db.rollback()
+        else:
+            print("ERROR: No 'order_id' in metadata")
+    
+    # ЮKassa ожидает ответ 200 OK
+    return {"status": "ok"}
 
 @app.get("/olympiads/preview.png")
 def olympiad_preview_png(
