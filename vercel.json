@@ -3,12 +3,20 @@
     {
       "src": "main.py",
       "use": "@vercel/python"
+    },
+    {
+      "src": "api/webhook.py",
+      "use": "@vercel/python"
     }
   ],
   "routes": [
     {
+      "src": "/payments/yookassa/webhook",
+      "dest": "/api/webhook.py"
+    },
+    {
       "src": "/(.*)",
-      "dest": "main.py"
+      "dest": "/main.py"
     }
   ]
 }
