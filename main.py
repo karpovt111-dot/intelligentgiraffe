@@ -922,7 +922,18 @@ def olympiad_pay(
     db.commit()
     db.refresh(order)
 
-    # 3. Создаем платеж в ЮKassa (тестовый режим)
+    # 3. Создаем платеж в ЮKassa
+    shop_id = (os.getenv("YOOKASSA_SHOP_ID") or "").strip()
+    secret_key = (os.getenv("YOOKASSA_SECRET_KEY") or "").strip()
+
+    if not shop_id or not secret_key:
+        return HTMLResponse(content=(
+            "<h2>Платеж не настроен</h2>"
+            "<p>Переменные окружения YOOKASSA_SHOP_ID и/или YOOKASSA_SECRET_KEY не заданы "
+            "(проверьте Settings -> Environment Variables в Vercel и сделайте redeploy).</p>"
+            "<p><a href='/profile'>Вернуться в профиль</a></p>"
+        ), status_code=500)
+
     idempotence_key = str(uuid.uuid4())  # Ключ, чтобы не создать два одинаковых платежа
     base_url = get_base_url(request)
     try:
@@ -938,9 +949,21 @@ def olympiad_pay(
             "metadata": {"order_id": str(order.id)},
         }, idempotence_key)
     except Exception as e:
-        print(f"Payment.create error: {e}")
-        # Платеж не создался — заказ можно оставить в pending или удалить
-        return RedirectResponse("/profile?error=Не%20удалось%20создать%20платеж", status_code=303)
+        import traceback
+        traceback.print_exc()
+        # Показываем РЕАЛЬНУЮ причину сбоя, а не прячем её за редиректом
+        err_text = str(e).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        return HTMLResponse(content=(
+            "<h2>ЮKassa вернула ошибку</h2>"
+            f"<pre style='white-space:pre-wrap;background:#f6f6f6;padding:12px;border-radius:8px;'>{err_text}</pre>"
+            "<p><b>Частые причины:</b></p>"
+            "<ul>"
+            "<li>Ключи не от тестового магазина (shop id должен начинаться с <code>test_</code>).</li>"
+            "<li>YOOKASSA_SECRET_KEY скопирован с лишними пробелами или не тот.</li>"
+            "<li>Библиотека yookassa не указана в requirements.txt (проверь логи деплоя).</li>"
+            "</ul>"
+            "<p><a href='/profile'>Вернуться в профиль</a></p>"
+        ), status_code=500)
 
     # 4. Сохраняем id платежа у заказа.
     #    Если в модели Order нет колонки payment_id — это просто присваивание
