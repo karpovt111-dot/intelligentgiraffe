@@ -9,6 +9,12 @@
         <div class="alert alert-error">{{ error_message }}</div>
     {% endif %}
 
+    {% if paid_filename %}
+        <div class="alert alert-success">
+            🎉 Эта награда уже оплачена — <a href="/certificate/download/{{ paid_filename }}" download>⬇ скачать награду можно прямо здесь</a>. Также она ждёт тебя во вкладке «Портфолио».
+        </div>
+    {% endif %}
+
     <div class="profile-hero">
         <div class="profile-hero-avatar">{{ current_user.full_name[0]|upper }}</div>
         <div class="profile-hero-info">
