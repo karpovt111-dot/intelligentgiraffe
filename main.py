@@ -225,6 +225,7 @@ def get_base_url(request: Request) -> str:
 
 
 def get_best_result(db: Session, user_id: int, filename: str):
+    filename = Path((filename or "").strip()).name
     """Лучший результат пользователя по конкретной олимпиаде.
 
     Один и тот же результат используется и при оплате, и при скачивании,
@@ -240,6 +241,7 @@ def get_best_result(db: Session, user_id: int, filename: str):
 
 
 def get_paid_order(db: Session, user_id: int, filename: str):
+    filename = Path((filename or "").strip()).name
     """Оплаченный заказ пользователя по имени файла олимпиады."""
     return (
         db.query(Order)
@@ -571,7 +573,7 @@ def compute_stats(user: User, db: Session):
 
 @app.get("/profile", response_class=HTMLResponse)
 def profile_page(request: Request, saved: str = None, error: str = None,
-                 db: Session = Depends(get_db)):
+                 paid: str = None, db: Session = Depends(get_db)):
     user = get_current_user(request, db)
     if not user:
         return RedirectResponse("/login?next=/profile", status_code=303)
@@ -694,6 +696,13 @@ def profile_page(request: Request, saved: str = None, error: str = None,
     if len(certificates_list) + len(diplomas_list) >= 5:
         achievements.append({"icon": "🏛️", "title": "Коллекционер", "desc": "5 наград"})
 
+    # Награда уже оплачена (пришли с оплаты) — даём прямую ссылку на скачивание
+    paid_filename = None
+    if paid:
+        candidate = Path((paid or "").strip()).name
+        if (OLYMPIADS_DIR / candidate).is_file():
+            paid_filename = candidate
+
     success_message = "Изменения сохранены!" if saved else None
 
     recent = (db.query(OlympiadResult)
@@ -717,6 +726,7 @@ def profile_page(request: Request, saved: str = None, error: str = None,
         "achievements": achievements,
         "success_message": success_message,
         "error_message": error,
+        "paid_filename": paid_filename,
         "has_no_available": available_count == 0, # Флаг для поздравления
     })
 
@@ -926,6 +936,7 @@ def olympiad_buy(
             status_code=303,
         )
 
+    filename = Path((filename or "").strip()).name
     if not (OLYMPIADS_DIR / filename).is_file():
         raise HTTPException(status_code=404, detail="Файл не найден")
 
@@ -972,7 +983,8 @@ def olympiad_pay(
     if not user:
         return RedirectResponse("/login", status_code=303)
 
-    print(f"PAY v4 CALLED: user={user.id} filename={filename!r} correct={correct} total={total}")
+    filename = Path((filename or "").strip()).name
+    print(f"PAY v6 CALLED: user={user.id} filename={filename!r} correct={correct} total={total}")
     cat = get_category(correct, total)
     info = parse_olympiad_filename(filename)
 
@@ -993,19 +1005,34 @@ def olympiad_pay(
     # 1a. Если эта награда уже оплачена — сообщаем об этом ЯВНО, а не молча редиректим
     existing_paid = get_paid_order(db, user.id, filename)
     if existing_paid:
-        print(f"PAY v4: order {existing_paid.id} for {filename!r} already PAID -> message page")
+        print(f"PAY v6: order {existing_paid.id} (result_id={existing_paid.result_id}) "
+              f"for {filename!r} already PAID -> profile with download link")
         return RedirectResponse(
-            "/profile?error=" + quote("Эта награда уже оплачена. Открой раздел «Сертификаты» в профиле и нажми «Скачать»."),
+            "/profile?paid=" + quote(filename),
             status_code=303,
         )
 
-    # 2. Создаем заказ со статусом 'pending' (ожидает оплаты)
-    order = Order(
-        user_id=user.id, result_id=result.id, award_key=cat["key"],
-        price=cat["price"], participant_name=user.full_name or user.username,
-        status="pending",  # Важно: НЕ paid
+    # 2. Если уже есть неоплаченный заказ по этой олимпиаде — используем его,
+    #    чтобы не плодить дубли в таблице заказов.
+    pending = (
+        db.query(Order)
+        .join(OlympiadResult, Order.result_id == OlympiadResult.id)
+        .filter(Order.user_id == user.id,
+                OlympiadResult.filename == filename,
+                Order.status == "pending")
+        .first()
     )
-    db.add(order)
+    if pending:
+        order = pending
+        order.price = cat["price"]
+        order.award_key = cat["key"]
+    else:
+        order = Order(
+            user_id=user.id, result_id=result.id, award_key=cat["key"],
+            price=cat["price"], participant_name=user.full_name or user.username,
+            status="pending",  # Важно: НЕ paid
+        )
+        db.add(order)
     db.commit()
     db.refresh(order)
 
@@ -1086,10 +1113,13 @@ def payment_return(request: Request, order_id: int, db: Session = Depends(get_db
         sync_payment_status(order, db)
 
     if order.status == "paid":
+        res_row = db.query(OlympiadResult).filter(OlympiadResult.id == order.result_id).first()
+        if res_row and res_row.filename:
+            return RedirectResponse("/profile?paid=" + quote(res_row.filename), status_code=303)
         msg = "Оплата прошла успешно! Сертификат доступен в профиле — нажми «Скачать»."
     else:
         msg = "Платёж ещё не подтверждён. Подожди минуту и обнови страницу профиля."
-    print(f"PAYMENT RETURN v4: order={order.id} status={order.status}")
+    print(f"PAYMENT RETURN v6: order={order.id} status={order.status}")
     return RedirectResponse("/profile?error=" + quote(msg), status_code=303)
 
 
@@ -1298,6 +1328,7 @@ def certificate_download(filename: str, request: Request, db: Session = Depends(
     if not user:
         raise HTTPException(status_code=401, detail="Не авторизован")
 
+    filename = Path((filename or "").strip()).name
     result = get_best_result(db, user.id, filename)
     if not result:
         raise HTTPException(status_code=404, detail="Результат не найден")
