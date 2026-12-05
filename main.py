@@ -29,7 +29,6 @@ from certificate import generate_certificate, get_category
 
 import pymupdf
 
-
 import uuid
 from yookassa import Configuration, Payment
 
@@ -482,13 +481,25 @@ def profile_page(request: Request, saved: str = None, error: str = None,
         })
     passed_olympiads.sort(key=lambda x: x["completed_at"], reverse=True)
 
-    # 5. Формируем списки для портфолио (делим на сертификаты и дипломы)
-    # Логика: если >= 70% - это диплом, иначе - сертификат.
-    # (В будущем здесь можно проверять наличие оплаты в таблице Order)
+    # 5. Формируем списки для портфолио
+    # Сначала получаем все оплаченные заказы пользователя
+    paid_orders = (db.query(Order)
+                   .filter(Order.user_id == user.id, Order.status == "paid")
+                   .all())
+    paid_result_ids = {o.result_id for o in paid_orders}
+
     certificates_list = []
     diplomas_list = []
     
     for p in passed_olympiads:
+        # Ищем результат в базе, чтобы получить его ID
+        res = db.query(OlympiadResult).filter(
+            OlympiadResult.user_id == user.id,
+            OlympiadResult.filename == p["filename"]
+        ).order_by(OlympiadResult.correct.desc()).first()
+        
+        is_paid = res.id in paid_result_ids if res else False
+
         item = {
             "filename": p["filename"],
             "subject": p["subject"],
@@ -496,9 +507,10 @@ def profile_page(request: Request, saved: str = None, error: str = None,
             "percent": p["percent"],
             "date": p["completed_at"],
             "correct": p["correct"],
-            "total": p["total"]
+            "total": p["total"],
+            "is_paid": is_paid  # <-- Передаем флаг в шаблон
         }
-        # Условное разделение (настройте под свою логику наград)
+        
         if p["percent"] >= 70:
             diplomas_list.append(item)
         else:
@@ -865,7 +877,7 @@ def olympiad_pay(
 
 @app.post("/payments/yookassa/webhook")
 async def yookassa_webhook(request: Request, db: Session = Depends(get_db)):
-    print("=== WEBHOOK RECEIVED ===")  # 1. Видим, что запрос дошел
+    print("=== WEBHOOK RECEIVED ===")
     
     try:
         body = await request.json()
@@ -883,7 +895,6 @@ async def yookassa_webhook(request: Request, db: Session = Depends(get_db)):
 
         if order_id_raw:
             try:
-                # 2. Явно приводим к int (на случай, если пришло строкой)
                 order_id = int(order_id_raw)
                 print(f"Searching for order with ID: {order_id}")
                 
@@ -907,8 +918,8 @@ async def yookassa_webhook(request: Request, db: Session = Depends(get_db)):
         else:
             print("ERROR: No 'order_id' in metadata")
     
-    # ЮKassa ожидает ответ 200 OK
     return {"status": "ok"}
+
 
 @app.get("/olympiads/preview.png")
 def olympiad_preview_png(
@@ -1042,6 +1053,63 @@ def certificate_page(filename: str, request: Request, db: Session = Depends(get_
         "level_label": level_label,
         "date": result.completed_at.strftime("%d.%m.%Y"),
     })
+
+
+# ---------- Скачивание сертификата (НОВЫЙ ЭНДПОИНТ) ----------
+
+@app.get("/certificate/download/{filename}")
+def certificate_download(filename: str, request: Request, db: Session = Depends(get_db)):
+    user = get_current_user(request, db)
+    if not user:
+        raise HTTPException(status_code=401, detail="Не авторизован")
+
+    # Проверяем, что пользователь оплатил этот сертификат
+    result = (db.query(OlympiadResult)
+              .filter(OlympiadResult.user_id == user.id,
+                      OlympiadResult.filename == filename)
+              .order_by(OlympiadResult.correct.desc())
+              .first())
+
+    if not result:
+        raise HTTPException(status_code=404, detail="Результат не найден")
+
+    # Ищем оплаченный заказ
+    order = (db.query(Order)
+             .filter(Order.user_id == user.id,
+                     Order.result_id == result.id,
+                     Order.status == "paid")
+             .first())
+
+    if not order:
+        raise HTTPException(status_code=403, detail="Награда не оплачена")
+
+    info = parse_olympiad_filename(filename)
+    olympiad_name = info["title"] if info["subject"] else filename.replace(".html", "")
+    m = re.search(r"(\d+)\s*класс", str(olympiad_name or ""))
+    grade = f"{m.group(1)} класс" if m else ""
+
+    participant_name = user.full_name or user.username
+
+    # Генерируем PDF
+    tmp = tempfile.NamedTemporaryFile(delete=False, suffix=".pdf")
+    tmp.close()
+
+    cat = generate_certificate(
+        username=participant_name,
+        olympiad_name=olympiad_name,
+        grade=grade,
+        correct=result.correct,
+        total=result.total,
+        output_path=Path(tmp.name),
+    )
+
+    # Отдаем файл на скачивание
+    return FileResponse(
+        tmp.name,
+        media_type="application/pdf",
+        filename=f"{cat['key']}_{user.username}.pdf",
+        background=BackgroundTask(lambda: os.unlink(tmp.name)),
+    )
 
 
 # ---------- Информационные страницы ----------
