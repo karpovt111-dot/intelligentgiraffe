@@ -1094,12 +1094,84 @@ def olympiad_pay(
     return RedirectResponse(payment.confirmation.confirmation_url, status_code=303)
 
 
+@app.get("/payment/status/{order_id}")
+def payment_status(order_id: int, request: Request, db: Session = Depends(get_db)):
+    """Точка опроса статуса для страницы ожидания после оплаты."""
+    user = get_current_user(request, db)
+    if not user:
+        raise HTTPException(status_code=401, detail="Не авторизован")
+    order = db.query(Order).filter(Order.id == order_id, Order.user_id == user.id).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Заказ не найден")
+    if order.status != "paid":
+        sync_payment_status(order, db)
+    return {"order_id": order.id, "status": order.status}
+
+
+WAITING_PAGE_TMPL = """<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Интеллектуальный жирафик — оплата</title>
+<style>
+  body {{ margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+         background: #10151f; color: #e8e8ef; font-family: -apple-system, 'Segoe UI', Roboto, Arial, sans-serif; }}
+  .card {{ max-width: 420px; padding: 32px; margin: 20px; border-radius: 16px; text-align: center;
+           background: #1a2233; box-shadow: 0 8px 30px rgba(0,0,0,.35); }}
+  .icon {{ font-size: 44px; }}
+  h1 {{ font-size: 20px; margin: 12px 0; }}
+  p {{ color: #a9b3c6; font-size: 15px; line-height: 1.5; }}
+  a.btn {{ display: inline-block; margin-top: 14px; padding: 10px 22px; border-radius: 10px;
+           background: #f5a623; color: #16181d; font-weight: 600; text-decoration: none; }}
+  .spin {{ display: inline-block; width: 26px; height: 26px; margin-bottom: 6px;
+           border: 3px solid #f5a62355; border-top-color: #f5a623; border-radius: 50%;
+           animation: r 1s linear infinite; }}
+  @keyframes r {{ to {{ transform: rotate(360deg); }} }}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="icon">{icon}</div>
+  <h1>{title}</h1>
+  <p>{text}</p>
+  <div class="spin" id="spin"></div>
+  <br>
+  <a class="btn" id="dl" href="{dl_url}">⬇ Скачать награду</a>
+</div>
+<script>
+  var DONE = false;
+  function triggerDownload() {{
+    if (DONE) return;
+    DONE = true;
+    var a = document.createElement('a');
+    a.href = document.getElementById('dl').href;
+    a.download = '';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    var s = document.getElementById('spin');
+    if (s) s.remove();
+  }}
+  {script}
+</script>
+</body>
+</html>"""
+
+
+def _download_url(filename: str) -> str:
+    return "/certificate/download/" + quote(filename)
+
+
 @app.get("/payment/return")
 def payment_return(request: Request, order_id: int, db: Session = Depends(get_db)):
-    """Страница возврата с оплаты.
+    """Страница возврата с оплаты ЮKassa.
 
-    Вебхук может прийти на несколько секунд позже редиректа, поэтому здесь
-    сами спрашиваем у ЮKassa статус платежа и, если он succeeded, помечаем заказ.
+    Если платёж уже подтверждён — сразу отдаём страницу, которая
+    автоматически запускает скачивание PDF.
+    Если вебхук ещё не дошёл — страница ожидания сама опрашивает
+    статус каждые 2.5 секунды и запускает скачивание, как только
+    платёж подтвердится.
     """
     user = get_current_user(request, db)
     if not user:
@@ -1112,15 +1184,46 @@ def payment_return(request: Request, order_id: int, db: Session = Depends(get_db
     if order.status != "paid":
         sync_payment_status(order, db)
 
+    res_row = db.query(OlympiadResult).filter(OlympiadResult.id == order.result_id).first()
+    dl_url = _download_url(res_row.filename) if res_row and res_row.filename else "/profile"
+
+    print(f"PAYMENT RETURN v8: order={order.id} status={order.status}")
+
     if order.status == "paid":
-        res_row = db.query(OlympiadResult).filter(OlympiadResult.id == order.result_id).first()
-        if res_row and res_row.filename:
-            return RedirectResponse("/profile?paid=" + quote(res_row.filename), status_code=303)
-        msg = "Оплата прошла успешно! Сертификат доступен в профиле — нажми «Скачать»."
-    else:
-        msg = "Платёж ещё не подтверждён. Подожди минуту и обнови страницу профиля."
-    print(f"PAYMENT RETURN v6: order={order.id} status={order.status}")
-    return RedirectResponse("/profile?error=" + quote(msg), status_code=303)
+        html = WAITING_PAGE_TMPL.format(
+            icon="🎉",
+            title="Оплата прошла успешно!",
+            text="Скачивание награды начнётся автоматически через секунду. Если файл не скачался — нажмите кнопку ниже.",
+            dl_url=dl_url,
+            script="window.setTimeout(triggerDownload, 1200);",
+        )
+        return HTMLResponse(html)
+
+    html = WAITING_PAGE_TMPL.format(
+        icon="⏳",
+        title="Платёж обрабатывается",
+        text="Мы уже проверяем статус оплаты. Как только ЮKassa подтвердит платёж — файл скачается автоматически. Обычно это занимает несколько секунд.",
+        dl_url=dl_url,
+        script="""
+  function poll() {
+    fetch('/payment/status/%d')
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (d && d.status === 'paid') {
+          triggerDownload();
+          document.querySelector('h1').textContent = 'Оплата прошла успешно!';
+          document.querySelector('.icon').textContent = '🎉';
+          document.querySelector('p').textContent = 'Файл скачан. Он также доступен в профиле — вкладка «Портфолио».';
+        } else {
+          window.setTimeout(poll, 2500);
+        }
+      })
+      .catch(function () { window.setTimeout(poll, 3000); });
+  }
+  window.setTimeout(poll, 1500);
+""" % order_id,
+    )
+    return HTMLResponse(html)
 
 
 @app.post("/payments/yookassa/webhook")
