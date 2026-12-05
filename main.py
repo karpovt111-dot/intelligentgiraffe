@@ -269,7 +269,7 @@ def sync_payment_status(order: Order, db: Session) -> bool:
     if not payment_id:
         return False
     try:
-        payment = Payment.get(payment_id)
+        payment = Payment.find_one(payment_id)
     except Exception as e:
         print(f"sync_payment_status error for payment {payment_id}: {e}")
         return False
@@ -1250,7 +1250,7 @@ async def yookassa_webhook(request: Request, db: Session = Depends(get_db)):
         # Не верим телу вебхука, а запрашиваем платеж у ЮKassa:
         # подделать подделку с чужим order_id уже невозможно.
         try:
-            payment = Payment.get(payment_id)
+            payment = Payment.find_one(payment_id)
         except Exception as e:
             print(f"Error fetching payment {payment_id}: {e}")
             # 500 => ЮKassa повторит уведомление позже
@@ -1639,5 +1639,6 @@ def all_achievements(request: Request, db: Session = Depends(get_db)):
         "page_title": "Все достижения",
         "achievements": all_ach
     })
+
 
 # https://chat.deepseek.com/share/22jvdiogf2xiy2v8jf
