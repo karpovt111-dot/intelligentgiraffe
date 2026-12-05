@@ -143,7 +143,7 @@
                             <div class="certificate-date">{{ cert.date.strftime('%d.%m.%Y') }}</div>
                             <div style="margin-top: 10px; width: 100%;">
                                 {% if cert.is_paid %}
-                                    <a href="/certificate/download/{{ cert.filename }}" class="btn btn-sm btn-primary" style="width: 100%; text-decoration: none;">Скачать</a>
+                                    <a href="/certificate/download/{{ cert.filename }}" download class="btn btn-sm btn-primary" style="width: 100%; text-decoration: none;">⬇ Скачать</a>
                                 {% else %}
                                     <a href="/olympiads/buy?filename={{ cert.filename }}&correct={{ cert.correct }}&total={{ cert.total }}" class="btn btn-sm btn-outline" style="width: 100%; text-decoration: none;">Купить</a>
                                 {% endif %}
@@ -164,7 +164,11 @@
                             <div class="certificate-grade">{{ cert.grade }} класс</div>
                             <div class="certificate-date">{{ cert.date.strftime('%d.%m.%Y') }}</div>
                             <div style="margin-top: 10px; width: 100%;">
-                                <a href="/olympiads/buy?filename={{ cert.filename }}&correct={{ cert.correct }}&total={{ cert.total }}" class="btn btn-sm btn-primary" style="width: 100%; text-decoration: none;">Купить</a>
+                                {% if cert.is_paid %}
+                                    <a href="/certificate/download/{{ cert.filename }}" download class="btn btn-sm btn-primary" style="width: 100%; text-decoration: none;">⬇ Скачать</a>
+                                {% else %}
+                                    <a href="/olympiads/buy?filename={{ cert.filename }}&correct={{ cert.correct }}&total={{ cert.total }}" class="btn btn-sm btn-primary" style="width: 100%; text-decoration: none;">Купить</a>
+                                {% endif %}
                             </div>
                         </div>
                     {% endfor %}
