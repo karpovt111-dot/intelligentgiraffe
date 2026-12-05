@@ -628,19 +628,14 @@ def profile_page(request: Request, saved: str = None, error: str = None,
     passed_olympiads.sort(key=lambda x: x["completed_at"], reverse=True)
 
     # 5. Формируем списки для портфолио
-    # Сначала получаем все оплаченные заказы пользователя
-    paid_orders = (db.query(Order)
-                   .filter(Order.user_id == user.id, Order.status == "paid")
-                   .all())
-    paid_result_ids = {o.result_id for o in paid_orders}
-
     certificates_list = []
     diplomas_list = []
 
     for p in passed_olympiads:
-        # Ищем лучший результат по этой олимпиаде (тот же, что используется при оплате)
-        res = get_best_result(db, user.id, p["filename"])
-        is_paid = res.id in paid_result_ids if res else False
+        # Оплаченность проверяем по filename олимпиады — ТОТ ЖЕ критерий,
+        # что в /olympiads/pay («уже оплачена») и /certificate/download.
+        # Так заказ, созданный любой из прошлых версий оплаты, засчитывается корректно.
+        is_paid = get_paid_order(db, user.id, p["filename"]) is not None
 
         item = {
             "filename": p["filename"],
@@ -1379,13 +1374,10 @@ def certificates(request: Request, db: Session = Depends(get_db)):
               .filter(Order.user_id == user.id, Order.status == "paid")
               .all())
 
-    # Создаем словарь: result_id -> order
-    paid_orders = {o.result_id: o for o in orders}
-
+    # Оплаченность проверяем по filename олимпиады (единая логика со всем сайтом)
     certificates_list = []
     for r in results:
-        # Ищем оплаченный заказ на этот результат
-        order = paid_orders.get(r.id)
+        order = get_paid_order(db, user.id, r.filename)
 
         # Если результат меньше 50%, сертификат не положен (по вашей логике)
         pct = round((r.correct / r.total) * 100) if r.total else 0
