@@ -33,6 +33,39 @@ import uuid
 from urllib.parse import quote
 from yookassa import Configuration, Payment
 
+from starlette.concurrency import run_in_threadpool
+import functools
+
+
+def async_endpoint(fn):
+    # FastAPI видит асинхронный эндпоинт, а блокирующая работа
+    # (БД, ЮKassa, Jinja, PDF, PyMuPDF) выполняется в пуле потоков:
+    # event loop остаётся свободным и принимает следующие запросы.
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        return await run_in_threadpool(fn, *args, **kwargs)
+    return wrapper
+
+
+def _mark_order_paid(db, order_id, payment_id):
+    order = db.query(Order).filter(Order.id == order_id).first()
+    if order:
+        if order.status != "paid":
+            order.status = "paid"
+            order.paid_at = datetime.utcnow()
+            # на всякий случай сохраняем id платежа
+            try:
+                order.payment_id = payment_id
+            except Exception:
+                pass
+            db.commit()
+            print(f"SUCCESS: Order {order_id} marked as PAID")
+        else:
+            print(f"Order {order_id} is already paid.")
+    else:
+        print(f"ERROR: Order with ID {order_id} NOT FOUND in database.")
+
+
 # Настройка SDK из переменных окружения Vercel
 Configuration.account_id = os.getenv("YOOKASSA_SHOP_ID")
 Configuration.secret_key = os.getenv("YOOKASSA_SECRET_KEY")
@@ -288,6 +321,7 @@ def sync_payment_status(order: Order, db: Session) -> bool:
 # ---------- Диагностика оплаты (временно, для отладки) ----------
 
 @app.get("/payments/debug", response_class=HTMLResponse)
+@async_endpoint
 def payments_debug(request: Request, db: Session = Depends(get_db)):
     user = get_current_user(request, db)
     if not user:
@@ -373,6 +407,7 @@ def payments_debug(request: Request, db: Session = Depends(get_db)):
 # ---------- Главная ----------
 
 @app.get("/", response_class=HTMLResponse)
+@async_endpoint
 def index(request: Request, db: Session = Depends(get_db)):
     user = get_current_user(request, db)
     return render(request, "index.html", {
@@ -385,6 +420,7 @@ def index(request: Request, db: Session = Depends(get_db)):
 # ---------- Регистрация ----------
 
 @app.get("/register", response_class=HTMLResponse)
+@async_endpoint
 def register_page(request: Request, next: str = "/", db: Session = Depends(get_db)):
     if get_current_user(request, db):
         return RedirectResponse("/", status_code=303)
@@ -392,6 +428,7 @@ def register_page(request: Request, next: str = "/", db: Session = Depends(get_d
 
 
 @app.post("/register", response_class=HTMLResponse)
+@async_endpoint
 def register_post(
     request: Request,
     full_name: str = Form(...),
@@ -504,6 +541,7 @@ def register_post(
 # ---------- Вход ----------
 
 @app.get("/login", response_class=HTMLResponse)
+@async_endpoint
 def login_page(request: Request, next: str = "/", db: Session = Depends(get_db)):
     if get_current_user(request, db):
         return RedirectResponse("/", status_code=303)
@@ -511,6 +549,7 @@ def login_page(request: Request, next: str = "/", db: Session = Depends(get_db))
 
 
 @app.post("/login", response_class=HTMLResponse)
+@async_endpoint
 def login_post(
     request: Request,
     email: str = Form(...),
@@ -548,6 +587,7 @@ def login_post(
 # ---------- Выход ----------
 
 @app.post("/logout")
+@async_endpoint
 def logout():
     response = RedirectResponse("/", status_code=303)
     response.delete_cookie(COOKIE_NAME)
@@ -580,6 +620,7 @@ def compute_stats(user: User, db: Session):
 
 
 @app.get("/profile", response_class=HTMLResponse)
+@async_endpoint
 def profile_page(request: Request, saved: str = None, error: str = None,
                  paid: str = None, db: Session = Depends(get_db)):
     user = get_current_user(request, db)
@@ -740,6 +781,7 @@ def profile_page(request: Request, saved: str = None, error: str = None,
 
 
 @app.post("/profile/update")
+@async_endpoint
 def profile_update(
     request: Request,
     full_name: str = Form(...),
@@ -798,6 +840,7 @@ def profile_update(
 
 
 @app.post("/profile/password")
+@async_endpoint
 def profile_password(
     request: Request,
     old_password: str = Form(...),
@@ -824,6 +867,7 @@ def profile_password(
 # ---------- Олимпиады ----------
 
 @app.get("/olympiads", response_class=HTMLResponse)
+@async_endpoint
 def olympiads_page(request: Request, error: str = None,
                    db: Session = Depends(get_db)):
     user = get_current_user(request, db)
@@ -868,6 +912,7 @@ def olympiads_page(request: Request, error: str = None,
 
 
 @app.get("/olympiads/view/{file_path:path}")
+@async_endpoint
 def olympiad_view(file_path: str, request: Request, db: Session = Depends(get_db)):
     user = get_current_user(request, db)
     if not user:
@@ -895,6 +940,7 @@ def olympiad_view(file_path: str, request: Request, db: Session = Depends(get_db
 # ---------- Приём результата олимпиады ----------
 
 @app.post("/olympiads/submit")
+@async_endpoint
 def olympiad_submit(
     request: Request,
     filename: str = Form(...),
@@ -930,6 +976,7 @@ def olympiad_submit(
 # ---------- Покупка награды ----------
 
 @app.get("/olympiads/buy", response_class=HTMLResponse)
+@async_endpoint
 def olympiad_buy(
     request: Request,
     filename: str,
@@ -980,6 +1027,7 @@ def olympiad_buy(
 
 
 @app.post("/olympiads/pay")
+@async_endpoint
 def olympiad_pay(
     request: Request,
     filename: str = Form(...),
@@ -1103,6 +1151,7 @@ def olympiad_pay(
 
 
 @app.get("/payment/status/{order_id}")
+@async_endpoint
 def payment_status(order_id: int, request: Request, db: Session = Depends(get_db)):
     """Точка опроса статуса для страницы ожидания после оплаты."""
     user = get_current_user(request, db)
@@ -1177,6 +1226,7 @@ def _download_url(filename: str) -> str:
 
 
 @app.get("/payment/return")
+@async_endpoint
 def payment_return(request: Request, order_id: int, db: Session = Depends(get_db)):
     """Страница возврата с оплаты ЮKassa.
 
@@ -1273,7 +1323,8 @@ async def yookassa_webhook(request: Request, db: Session = Depends(get_db)):
         # Не верим телу вебхука, а запрашиваем платеж у ЮKassa:
         # подделать подделку с чужим order_id уже невозможно.
         try:
-            payment = Payment.find_one(payment_id)
+            payment = await run_in_threadpool(
+                Payment.find_one, payment_id)
         except Exception as e:
             print(f"Error fetching payment {payment_id}: {e}")
             # 500 => ЮKassa повторит уведомление позже
@@ -1294,22 +1345,7 @@ async def yookassa_webhook(request: Request, db: Session = Depends(get_db)):
                 return {"status": "ok"}
 
             try:
-                order = db.query(Order).filter(Order.id == order_id).first()
-                if order:
-                    if order.status != "paid":
-                        order.status = "paid"
-                        order.paid_at = datetime.utcnow()
-                        # на всякий случай сохраняем id платежа
-                        try:
-                            order.payment_id = payment.id
-                        except Exception:
-                            pass
-                        db.commit()
-                        print(f"SUCCESS: Order {order_id} marked as PAID")
-                    else:
-                        print(f"Order {order_id} is already paid.")
-                else:
-                    print(f"ERROR: Order with ID {order_id} NOT FOUND in database.")
+                await run_in_threadpool(_mark_order_paid, db, order_id, payment.id)
             except Exception as e:
                 db.rollback()
                 print(f"Exception during DB update: {e}")
@@ -1323,6 +1359,7 @@ async def yookassa_webhook(request: Request, db: Session = Depends(get_db)):
 
 
 @app.get("/olympiads/preview.png")
+@async_endpoint
 def olympiad_preview_png(
     request: Request,
     filename: str,
@@ -1369,6 +1406,7 @@ def olympiad_preview_png(
 
 
 @app.get("/courses", response_class=HTMLResponse)
+@async_endpoint
 def courses_page(request: Request, db: Session = Depends(get_db)):
     user = get_current_user(request, db)
     return render(request, "list_items.html", {
@@ -1387,6 +1425,7 @@ def courses_page(request: Request, db: Session = Depends(get_db)):
 
 
 @app.get("/courses/view/{file_path:path}")
+@async_endpoint
 def course_view(file_path: str, request: Request, db: Session = Depends(get_db)):
     user = get_current_user(request, db)
     if not user:
@@ -1417,6 +1456,7 @@ def course_view(file_path: str, request: Request, db: Session = Depends(get_db))
 
 
 @app.get("/certificate/{filename}", response_class=HTMLResponse)
+@async_endpoint
 def certificate_page(filename: str, request: Request, db: Session = Depends(get_db)):
     user = get_current_user(request, db)
     if not user:
@@ -1455,6 +1495,7 @@ def certificate_page(filename: str, request: Request, db: Session = Depends(get_
 # ---------- Скачивание сертификата ----------
 
 @app.get("/certificate/download/{filename}")
+@async_endpoint
 def certificate_download(filename: str, request: Request, db: Session = Depends(get_db)):
     user = get_current_user(request, db)
     if not user:
@@ -1515,12 +1556,14 @@ def render_info(request, db, title, description, key):
 
 
 @app.get("/publications", response_class=HTMLResponse)
+@async_endpoint
 def publications(request: Request, db: Session = Depends(get_db)):
     return render_info(request, db, "Публикации",
                        "Научные и методические публикации.", "publications")
 
 
 @app.get("/certificates", response_class=HTMLResponse)
+@async_endpoint
 def certificates(request: Request, db: Session = Depends(get_db)):
     user = get_current_user(request, db)
     if not user:
@@ -1575,12 +1618,14 @@ def certificates(request: Request, db: Session = Depends(get_db)):
 
 
 @app.get("/preparation", response_class=HTMLResponse)
+@async_endpoint
 def preparation(request: Request, db: Session = Depends(get_db)):
     return render_info(request, db, "Подготовка к олимпиадам",
                        "Материалы для подготовки.", "preparation")
 
 
 @app.get("/regulations", response_class=HTMLResponse)
+@async_endpoint
 def regulations(request: Request, db: Session = Depends(get_db)):
     user = get_current_user(request, db)
     return render(request, "regulations.html", {
@@ -1590,6 +1635,7 @@ def regulations(request: Request, db: Session = Depends(get_db)):
 
 
 @app.get("/about", response_class=HTMLResponse)
+@async_endpoint
 def about_page(request: Request, db: Session = Depends(get_db)):
     user = get_current_user(request, db)
     return render(request, "about.html", {
@@ -1599,6 +1645,7 @@ def about_page(request: Request, db: Session = Depends(get_db)):
 
 
 @app.get("/achievements", response_class=HTMLResponse)
+@async_endpoint
 def all_achievements(request: Request, db: Session = Depends(get_db)):
     user = get_current_user(request, db)
     if not user:
