@@ -213,6 +213,66 @@ def touch_streak(user: User, db: Session):
     user.last_login = datetime.utcnow()
 
 
+# ---------- Вспомогательное для оплаты ----------
+
+def get_base_url(request: Request) -> str:
+    """Базовый URL: из переменной окружения, а если её нет — из самого запроса."""
+    base = (os.getenv("BASE_URL") or "").strip().rstrip("/")
+    if base:
+        return base
+    return str(request.base_url).rstrip("/")
+
+
+def get_best_result(db: Session, user_id: int, filename: str):
+    """Лучший результат пользователя по конкретной олимпиаде.
+
+    Один и тот же результат используется и при оплате, и при скачивании,
+    чтобы id результата в заказе и при проверке совпадали.
+    """
+    return (
+        db.query(OlympiadResult)
+        .filter(OlympiadResult.user_id == user_id,
+                OlympiadResult.filename == filename)
+        .order_by(OlympiadResult.correct.desc())
+        .first()
+    )
+
+
+def get_paid_order(db: Session, user_id: int, filename: str):
+    """Оплаченный заказ пользователя по имени файла олимпиады."""
+    return (
+        db.query(Order)
+        .join(OlympiadResult, Order.result_id == OlympiadResult.id)
+        .filter(Order.user_id == user_id,
+                OlympiadResult.filename == filename,
+                Order.status == "paid")
+        .first()
+    )
+
+
+def sync_payment_status(order: Order, db: Session) -> bool:
+    """Спрашиваем у ЮKassa актуальный статус платежа.
+
+    Нужно на случай, когда пользователь вернулся с оплаты раньше,
+    чем до нас дошёл вебхук.
+    """
+    payment_id = getattr(order, "payment_id", None)
+    if not payment_id:
+        return False
+    try:
+        payment = Payment.get(payment_id)
+    except Exception as e:
+        print(f"sync_payment_status error for payment {payment_id}: {e}")
+        return False
+    if payment.status == "succeeded" and payment.paid and order.status != "paid":
+        order.status = "paid"
+        order.paid_at = datetime.utcnow()
+        db.commit()
+        print(f"Order {order.id} marked PAID via API sync")
+        return True
+    return False
+
+
 # ---------- Главная ----------
 
 @app.get("/", response_class=HTMLResponse)
@@ -363,7 +423,6 @@ def login_post(
 ):
     email = (email or "").strip().lower()
     user = db.query(User).filter(User.email == email).first()
-    print("DEBUG: LOGIN ENDPOINT CALLED")
 
     if not user or not verify_password(password, user.password_hash):
         return render(request, "login.html", {
@@ -435,7 +494,7 @@ def profile_page(request: Request, saved: str = None, error: str = None,
 
     # 1. Получаем список всех олимпиад (с учетом класса пользователя)
     all_olympiads = list_olympiads(user)
-    
+
     # 2. Получаем результаты пользователя, чтобы знать, что он уже проходил
     user_results = (db.query(OlympiadResult)
                     .filter(OlympiadResult.user_id == user.id)
@@ -490,14 +549,10 @@ def profile_page(request: Request, saved: str = None, error: str = None,
 
     certificates_list = []
     diplomas_list = []
-    
+
     for p in passed_olympiads:
-        # Ищем результат в базе, чтобы получить его ID
-        res = db.query(OlympiadResult).filter(
-            OlympiadResult.user_id == user.id,
-            OlympiadResult.filename == p["filename"]
-        ).order_by(OlympiadResult.correct.desc()).first()
-        
+        # Ищем лучший результат по этой олимпиаде (тот же, что используется при оплате)
+        res = get_best_result(db, user.id, p["filename"])
         is_paid = res.id in paid_result_ids if res else False
 
         item = {
@@ -508,9 +563,9 @@ def profile_page(request: Request, saved: str = None, error: str = None,
             "date": p["completed_at"],
             "correct": p["correct"],
             "total": p["total"],
-            "is_paid": is_paid  # <-- Передаем флаг в шаблон
+            "is_paid": is_paid,
         }
-        
+
         if p["percent"] >= 70:
             diplomas_list.append(item)
         else:
@@ -838,15 +893,24 @@ def olympiad_pay(
     cat = get_category(correct, total)
     info = parse_olympiad_filename(filename)
 
-    # 1. Сохраняем результат (чтобы не потерять данные)
-    result = OlympiadResult(
-        user_id=user.id, filename=filename, subject=info["subject"],
-        grade=info["grade"], correct=correct, total=total,
-        completed_at=datetime.utcnow(),
-    )
-    db.add(result)
-    db.commit()
-    db.refresh(result)
+    # 1. НЕ создаем новый результат, а находим лучший существующий по этой олимпиаде.
+    #    Это тот же result_id, по которому потом проверяется скачивание.
+    result = get_best_result(db, user.id, filename)
+    if result is None:
+        # На случай, если пользователь попал сюда напрямую без submit
+        result = OlympiadResult(
+            user_id=user.id, filename=filename, subject=info["subject"],
+            grade=info["grade"], correct=correct, total=total,
+            completed_at=datetime.utcnow(),
+        )
+        db.add(result)
+        db.commit()
+        db.refresh(result)
+
+    # 1a. Если эта награда уже оплачена — не создаем второй заказ и второй платеж
+    existing_paid = get_paid_order(db, user.id, filename)
+    if existing_paid:
+        return RedirectResponse("/profile", status_code=303)
 
     # 2. Создаем заказ со статусом 'pending' (ожидает оплаты)
     order = Order(
@@ -860,64 +924,123 @@ def olympiad_pay(
 
     # 3. Создаем платеж в ЮKassa (тестовый режим)
     idempotence_key = str(uuid.uuid4())  # Ключ, чтобы не создать два одинаковых платежа
-    payment = Payment.create({
-        "amount": {"value": f"{cat['price']}.00", "currency": "RUB"},
-        "confirmation": {
-            "type": "redirect",
-            "return_url": f"{os.getenv('BASE_URL')}/profile"  # Вернем в профиль
-        },
-        "capture": True,
-        "description": f"Оплата награды: {cat['title']}",
-        "metadata": {"order_id": order.id}  # Передаем ID заказа, чтобы найти его в вебхуке
-    }, idempotence_key)
+    base_url = get_base_url(request)
+    try:
+        payment = Payment.create({
+            "amount": {"value": f"{cat['price']}.00", "currency": "RUB"},
+            "confirmation": {
+                "type": "redirect",
+                # Возвращаем на служебную страницу, которая сама уточнит статус платежа
+                "return_url": f"{base_url}/payment/return?order_id={order.id}",
+            },
+            "capture": True,
+            "description": f"Оплата награды: {cat['title']}",
+            "metadata": {"order_id": str(order.id)},
+        }, idempotence_key)
+    except Exception as e:
+        print(f"Payment.create error: {e}")
+        # Платеж не создался — заказ можно оставить в pending или удалить
+        return RedirectResponse("/profile?error=Не%20удалось%20создать%20платеж", status_code=303)
 
-    # 4. Перенаправляем пользователя на страницу оплаты
+    # 4. Сохраняем id платежа у заказа.
+    #    Если в модели Order нет колонки payment_id — это просто присваивание
+    #    обычного атрибута и оно молча игнорируется при commit.
+    try:
+        order.payment_id = payment.id
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        print(f"Cannot store payment_id: {e}")
+
+    # 5. Перенаправляем пользователя на страницу оплаты
     return RedirectResponse(payment.confirmation.confirmation_url, status_code=303)
+
+
+@app.get("/payment/return")
+def payment_return(request: Request, order_id: int, db: Session = Depends(get_db)):
+    """Страница возврата с оплаты.
+
+    Вебхук может прийти на несколько секунд позже редиректа, поэтому здесь
+    сами спрашиваем у ЮKassa статус платежа и, если он succeeded, помечаем заказ.
+    """
+    user = get_current_user(request, db)
+    if not user:
+        return RedirectResponse("/login", status_code=303)
+
+    order = db.query(Order).filter(Order.id == order_id, Order.user_id == user.id).first()
+    if not order:
+        raise HTTPException(status_code=404, detail="Заказ не найден")
+
+    if order.status != "paid":
+        sync_payment_status(order, db)
+
+    return RedirectResponse("/profile", status_code=303)
 
 
 @app.post("/payments/yookassa/webhook")
 async def yookassa_webhook(request: Request, db: Session = Depends(get_db)):
     print("=== WEBHOOK RECEIVED ===")
-    
+
     try:
         body = await request.json()
         print(f"Webhook Body: {body}")
     except Exception as e:
         print(f"Error parsing JSON: {e}")
-        return {"status": "error"}
+        raise HTTPException(status_code=400, detail="Bad JSON")
 
-    if body.get("event") == "payment.succeeded":
-        payment_object = body.get("object", {})
-        metadata = payment_object.get("metadata", {})
-        order_id_raw = metadata.get("order_id")
-        
-        print(f"Extracted order_id: {order_id_raw} (type: {type(order_id_raw)})")
+    event = body.get("event")
+    payment_id = (body.get("object") or {}).get("id")
 
-        if order_id_raw:
+    if event == "payment.succeeded" and payment_id:
+        # Не верим телу вебхука, а запрашиваем платеж у ЮKassa:
+        # подделать подделку с чужим order_id уже невозможно.
+        try:
+            payment = Payment.get(payment_id)
+        except Exception as e:
+            print(f"Error fetching payment {payment_id}: {e}")
+            # 500 => ЮKassa повторит уведомление позже
+            raise HTTPException(status_code=500, detail="Yookassa API error")
+
+        if payment.status == "succeeded" and payment.paid:
+            metadata = payment.metadata or {}
+            order_id_raw = metadata.get("order_id")
+
+            if not order_id_raw:
+                print("ERROR: No 'order_id' in payment metadata")
+                return {"status": "ok"}
+
             try:
                 order_id = int(order_id_raw)
-                print(f"Searching for order with ID: {order_id}")
-                
+            except (TypeError, ValueError):
+                print(f"Cannot parse order_id: {order_id_raw!r}")
+                return {"status": "ok"}
+
+            try:
                 order = db.query(Order).filter(Order.id == order_id).first()
-                
                 if order:
-                    print(f"Order found! Current status: {order.status}")
                     if order.status != "paid":
                         order.status = "paid"
                         order.paid_at = datetime.utcnow()
+                        # на всякий случай сохраняем id платежа
+                        try:
+                            order.payment_id = payment.id
+                        except Exception:
+                            pass
                         db.commit()
                         print(f"SUCCESS: Order {order_id} marked as PAID")
                     else:
                         print(f"Order {order_id} is already paid.")
                 else:
                     print(f"ERROR: Order with ID {order_id} NOT FOUND in database.")
-                    
             except Exception as e:
-                print(f"Exception during DB update: {e}")
                 db.rollback()
+                print(f"Exception during DB update: {e}")
+                raise HTTPException(status_code=500, detail="DB error")
         else:
-            print("ERROR: No 'order_id' in metadata")
-    
+            print(f"Payment {payment_id} status from API: {payment.status}")
+    else:
+        print(f"Ignored event: {event}")
+
     return {"status": "ok"}
 
 
@@ -1021,11 +1144,7 @@ def certificate_page(filename: str, request: Request, db: Session = Depends(get_
     if not user:
         return RedirectResponse(f"/login?next=/certificate/{filename}", status_code=303)
 
-    result = (db.query(OlympiadResult)
-              .filter(OlympiadResult.user_id == user.id,
-                      OlympiadResult.filename == filename)
-              .order_by(OlympiadResult.correct.desc())
-              .first())
+    result = get_best_result(db, user.id, filename)
 
     if not result:
         raise HTTPException(status_code=404, detail="Сертификат не найден")
@@ -1055,7 +1174,7 @@ def certificate_page(filename: str, request: Request, db: Session = Depends(get_
     })
 
 
-# ---------- Скачивание сертификата (НОВЫЙ ЭНДПОИНТ) ----------
+# ---------- Скачивание сертификата ----------
 
 @app.get("/certificate/download/{filename}")
 def certificate_download(filename: str, request: Request, db: Session = Depends(get_db)):
@@ -1063,22 +1182,13 @@ def certificate_download(filename: str, request: Request, db: Session = Depends(
     if not user:
         raise HTTPException(status_code=401, detail="Не авторизован")
 
-    # Проверяем, что пользователь оплатил этот сертификат
-    result = (db.query(OlympiadResult)
-              .filter(OlympiadResult.user_id == user.id,
-                      OlympiadResult.filename == filename)
-              .order_by(OlympiadResult.correct.desc())
-              .first())
-
+    result = get_best_result(db, user.id, filename)
     if not result:
         raise HTTPException(status_code=404, detail="Результат не найден")
 
-    # Ищем оплаченный заказ
-    order = (db.query(Order)
-             .filter(Order.user_id == user.id,
-                     Order.result_id == result.id,
-                     Order.status == "paid")
-             .first())
+    # Ищем оплаченный заказ по filename, а не только по конкретному result_id —
+    # так совпадают любые результаты по одной и той же олимпиаде
+    order = get_paid_order(db, user.id, filename)
 
     if not order:
         raise HTTPException(status_code=403, detail="Награда не оплачена")
@@ -1147,18 +1257,18 @@ def certificates(request: Request, db: Session = Depends(get_db)):
     orders = (db.query(Order)
               .filter(Order.user_id == user.id, Order.status == "paid")
               .all())
-    
-    # Создаем словарь: filename -> order
+
+    # Создаем словарь: result_id -> order
     paid_orders = {o.result_id: o for o in orders}
 
     certificates_list = []
     for r in results:
-        # Ищем, есть ли оплаченный заказ на этот результат
+        # Ищем оплаченный заказ на этот результат
         order = paid_orders.get(r.id)
-        
+
         # Если результат меньше 50%, сертификат не положен (по вашей логике)
         pct = round((r.correct / r.total) * 100) if r.total else 0
-        
+
         cert_data = {
             "filename": r.filename,
             "subject": r.subject or r.filename,
@@ -1219,17 +1329,15 @@ def all_achievements(request: Request, db: Session = Depends(get_db)):
         return RedirectResponse("/login?next=/achievements", status_code=303)
 
     stats = compute_stats(user, db)
-    
-    # Здесь мы собираем ВСЕ возможные достижения (как в профиле)
-    # В идеале это вынести в отдельную функцию, но для простоты продублируем
+
     all_ach = []
-    
+
     # --- Достижения за олимпиады ---
     if stats["olympiads_done"] >= 1:
         all_ach.append({"icon": "🎉", "title": "Первый шаг", "desc": "Пройдена первая олимпиада", "unlocked": True})
     else:
         all_ach.append({"icon": "🎉", "title": "Первый шаг", "desc": "Пройдена первая олимпиада", "unlocked": False})
-        
+
     if stats["olympiads_done"] >= 5:
         all_ach.append({"icon": "🥉", "title": "Первые шаги", "desc": "Пройдено 5 олимпиад", "unlocked": True})
     else:
