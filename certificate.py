@@ -66,11 +66,15 @@ def generate_certificate(
 
     center_x = width / 2
 
-    # 2. Степень
-    degree_text = cat["title"].replace("Диплом ", "").replace("Сертификат участника", "участника")
-    c.setFillColorRGB(*dark)
-    c.setFont(FONT_BOLD, 26)
-    c.drawCentredString(center_x, Y_DEGREE, degree_text)
+    # 2. Степень.
+    # В шаблоне уже запечён заголовок: «СЕРТИФИКАТ УЧАСТНИКА» (cert_template.png)
+    # и «ДИПЛОМ» (diploma_template.png). Поэтому для сертификата дописывать
+    # строку не нужно вообще, а для диплома рисуем только «I степени» и т.п.
+    degree_text = cat["title"].replace("Диплом ", "").replace("Сертификат участника", "").strip()
+    if degree_text:
+        c.setFont(FONT_BOLD, 26)
+        c.setFillColorRGB(*dark)
+        c.drawCentredString(center_x, Y_DEGREE, degree_text)
 
     # 3. «Всероссийской олимпиады школьников»
     c.setFont("DejaVu", 16)
@@ -80,7 +84,7 @@ def generate_certificate(
     # 4. Название олимпиады
     c.setFont(FONT_BOLD, 20)
     c.setFillColorRGB(*dark)
-    c.drawCentredString(center_x, Y_OLYMP2, "«Интеллектуальный жирафик»")
+    c.drawCentredString(center_x, Y_OLYMP2, olympiad_name or "«Интеллектуальный жирафик»")
 
     # 5. Фамилия Имя
     surname, name = split_name(username)
