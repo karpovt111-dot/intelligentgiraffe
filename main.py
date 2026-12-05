@@ -170,9 +170,13 @@ def list_olympiads(user: User | None):
         info = parse_olympiad_filename(f.name)
         info["available"] = True
         info["reason"] = None
-        if user and info["grade"] is not None and info["grade"] < user.grade:
-            info["available"] = False
-            info["reason"] = f"Только для {info['grade']} класса и младше"
+        if user:
+            if info["grade"] is None:
+                info["available"] = False
+                info["reason"] = "Класс олимпиады не определён"
+            elif info["grade"] != user.grade:
+                info["available"] = False
+                info["reason"] = f"Только для {info['grade']} класса"
         result.append(info)
     return result
 
@@ -835,8 +839,8 @@ def olympiads_page(request: Request, error: str = None,
     error_message = None
     if error == "grade":
         error_message = (
-            "Эта олимпиада предназначена для более младших классов. "
-            "Вы можете участвовать только в олимпиадах своего класса и старше."
+            "Эта олимпиада предназначена для другого класса. "
+            "Вам доступны олимпиады только для вашего класса."
         )
     elif error == "login":
         error_message = "Чтобы открыть олимпиаду, войдите в аккаунт."
@@ -851,7 +855,7 @@ def olympiads_page(request: Request, error: str = None,
         "items": items,
         "section": "olympiads",
         "section_title": "Олимпиады",
-        "section_description": "Выберите олимпиаду для прохождения. Доступны олимпиады для вашего класса и старше.",
+        "section_description": "Выберите олимпиаду для прохождения. Доступны олимпиады для вашего класса.",
         "page_title": "Олимпиады",
         "error_message": error_message,
         "event": get_event_info(),
@@ -866,7 +870,7 @@ def olympiad_view(file_path: str, request: Request, db: Session = Depends(get_db
         return RedirectResponse(f"/login?next=/olympiads/view/{file_path}", status_code=303)
 
     info = parse_olympiad_filename(Path(file_path).name)
-    if info["grade"] is not None and info["grade"] < user.grade:
+    if info["grade"] is None or info["grade"] != user.grade:
         return RedirectResponse("/olympiads?error=grade", status_code=303)
 
     # Проверка: уже проходил?
@@ -1633,5 +1637,6 @@ def all_achievements(request: Request, db: Session = Depends(get_db)):
         "page_title": "Все достижения",
         "achievements": all_ach
     })
+
 
 # https://chat.deepseek.com/share/22jvdiogf2xiy2v8jf
