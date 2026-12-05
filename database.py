@@ -98,6 +98,7 @@ class Order(Base):
     user = relationship("User", back_populates="orders")
 
 def init_db():
-    # Создаем таблицы, если их нет
-    Base.metadata.create_all(bind=engine)
-    
+    print("!!! ВНИМАНИЕ: УДАЛЕНИЕ ВСЕХ ТАБЛИЦ !!!")
+    Base.metadata.drop_all(bind=engine)  # <-- ЭТА СТРОКА УДАЛЯЕТ ВСЁ
+    Base.metadata.create_all(bind=engine) # Создает пустые таблицы заново
+    print("!!! БАЗА ДАННЫХ ОЧИЩЕНА !!!")
