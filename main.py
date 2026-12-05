@@ -30,6 +30,7 @@ from certificate import generate_certificate, get_category
 import pymupdf
 
 import uuid
+from urllib.parse import quote
 from yookassa import Configuration, Payment
 
 # Настройка SDK из переменных окружения Vercel
@@ -271,6 +272,92 @@ def sync_payment_status(order: Order, db: Session) -> bool:
         print(f"Order {order.id} marked PAID via API sync")
         return True
     return False
+
+
+
+# ---------- Диагностика оплаты (временно, для отладки) ----------
+
+@app.get("/payments/debug", response_class=HTMLResponse)
+def payments_debug(request: Request, db: Session = Depends(get_db)):
+    user = get_current_user(request, db)
+    if not user:
+        return HTMLResponse("<h2>Войди в аккаунт и открой эту страницу снова.</h2>", status_code=401)
+
+    parts = ["<h1>Диагностика оплаты (v4)</h1>"]
+    parts.append(f"<p>Пользователь: id={user.id}, ник {user.username}</p>")
+
+    def esc(s: str) -> str:
+        return str(s).replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+    shop_id = (os.getenv("YOOKASSA_SHOP_ID") or "").strip()
+    secret_key = (os.getenv("YOOKASSA_SECRET_KEY") or "").strip()
+
+    def mask(s: str) -> str:
+        if not s:
+            return "НЕ ЗАДАН"
+        if len(s) <= 10:
+            return "задан (" + s[:2] + "...)"
+        return "задан: " + s[:6] + "..." + s[-4:]
+
+    parts.append(f"<p><b>YOOKASSA_SHOP_ID:</b> {esc(mask(shop_id))}</p>")
+    parts.append(f"<p><b>YOOKASSA_SECRET_KEY:</b> {esc(mask(secret_key))}</p>")
+    parts.append(f"<p><b>BASE_URL:</b> {esc(os.getenv('BASE_URL') or 'не задана, будет взята из запроса')}</p>")
+
+    # Живой тест: пробуем создать реальный тестовый платёж на 1 рубль
+    if shop_id and secret_key:
+        try:
+            test_payment = Payment.create({
+                "amount": {"value": "1.00", "currency": "RUB"},
+                "confirmation": {"type": "redirect", "return_url": "https://example.com/"},
+                "capture": True,
+                "description": "Тест связи с ЮKassa",
+            }, str(uuid.uuid4()))
+            parts.append(
+                "<p style='color:green'><b>Связь с ЮKassa работает.</b> Тестовый платёж создан: "
+                f"id={esc(test_payment.id)}, "
+                f"confirmation_url=<a href='{esc(test_payment.confirmation.confirmation_url)}'>"
+                f"{esc(test_payment.confirmation.confirmation_url)}</a></p>"
+            )
+        except Exception as e:
+            import traceback
+            tb = traceback.format_exc()
+            parts.append(f"<p style='color:red'><b>Ошибка обращения к ЮKassa:</b> {esc(str(e))}</p>")
+            parts.append(f"<pre style='white-space:pre-wrap;background:#f6f6f6;padding:12px;border-radius:8px'>{esc(tb)}</pre>")
+    else:
+        parts.append("<p style='color:red'><b>Ключи не заданы — Payment.create не запускался.</b> "
+                     "Добавь YOOKASSA_SHOP_ID и YOOKASSA_SECRET_KEY в Settings → Environment Variables в Vercel и сделай redeploy.</p>")
+
+    # Заказы пользователя
+    orders = (db.query(Order).filter(Order.user_id == user.id)
+              .order_by(Order.id.desc()).limit(20).all())
+    parts.append("<h2>Последние заказы</h2>")
+    if orders:
+        parts.append("<table border='1' cellpadding='6'>"
+                     "<tr><th>id</th><th>result_id</th><th>award</th><th>price</th>"
+                     "<th>status</th><th>payment_id</th><th>файл результата</th></tr>")
+        for o in orders:
+            res = db.query(OlympiadResult).filter(OlympiadResult.id == o.result_id).first()
+            fname = res.filename if res else "—"
+            pid = getattr(o, "payment_id", None) or "—"
+            parts.append(f"<tr><td>{o.id}</td><td>{o.result_id}</td><td>{esc(o.award_key)}</td>"
+                         f"<td>{o.price}</td><td><b>{esc(o.status)}</b></td><td>{esc(pid)}</td><td>{esc(fname)}</td></tr>")
+        parts.append("</table>")
+    else:
+        parts.append("<p>Заказов нет — ни один платёж ещё не создавался (или база пустая).</p>")
+
+    # Результаты олимпиад пользователя
+    results = (db.query(OlympiadResult).filter(OlympiadResult.user_id == user.id)
+               .order_by(OlympiadResult.id.desc()).limit(20).all())
+    parts.append("<h2>Последние результаты олимпиад</h2>")
+    if results:
+        parts.append("<table border='1' cellpadding='6'><tr><th>id</th><th>filename</th><th>correct/total</th></tr>")
+        for r in results:
+            parts.append(f"<tr><td>{r.id}</td><td>{esc(r.filename)}</td><td>{r.correct}/{r.total}</td></tr>")
+        parts.append("</table>")
+    else:
+        parts.append("<p>Результатов олимпиад нет.</p>")
+
+    return HTMLResponse("".join(parts))
 
 
 # ---------- Главная ----------
@@ -890,6 +977,7 @@ def olympiad_pay(
     if not user:
         return RedirectResponse("/login", status_code=303)
 
+    print(f"PAY v4 CALLED: user={user.id} filename={filename!r} correct={correct} total={total}")
     cat = get_category(correct, total)
     info = parse_olympiad_filename(filename)
 
@@ -907,10 +995,14 @@ def olympiad_pay(
         db.commit()
         db.refresh(result)
 
-    # 1a. Если эта награда уже оплачена — не создаем второй заказ и второй платеж
+    # 1a. Если эта награда уже оплачена — сообщаем об этом ЯВНО, а не молча редиректим
     existing_paid = get_paid_order(db, user.id, filename)
     if existing_paid:
-        return RedirectResponse("/profile", status_code=303)
+        print(f"PAY v4: order {existing_paid.id} for {filename!r} already PAID -> message page")
+        return RedirectResponse(
+            "/profile?error=" + quote("Эта награда уже оплачена. Открой раздел «Сертификаты» в профиле и нажми «Скачать»."),
+            status_code=303,
+        )
 
     # 2. Создаем заказ со статусом 'pending' (ожидает оплаты)
     order = Order(
@@ -936,6 +1028,7 @@ def olympiad_pay(
 
     idempotence_key = str(uuid.uuid4())  # Ключ, чтобы не создать два одинаковых платежа
     base_url = get_base_url(request)
+    print(f"PAY v4: calling Payment.create, shop_id={shop_id[:6] if shop_id else None}..., base_url={base_url}")
     try:
         payment = Payment.create({
             "amount": {"value": f"{cat['price']}.00", "currency": "RUB"},
@@ -997,7 +1090,12 @@ def payment_return(request: Request, order_id: int, db: Session = Depends(get_db
     if order.status != "paid":
         sync_payment_status(order, db)
 
-    return RedirectResponse("/profile", status_code=303)
+    if order.status == "paid":
+        msg = "Оплата прошла успешно! Сертификат доступен в профиле — нажми «Скачать»."
+    else:
+        msg = "Платёж ещё не подтверждён. Подожди минуту и обнови страницу профиля."
+    print(f"PAYMENT RETURN v4: order={order.id} status={order.status}")
+    return RedirectResponse("/profile?error=" + quote(msg), status_code=303)
 
 
 @app.post("/payments/yookassa/webhook")
