@@ -163,6 +163,9 @@ def parse_olympiad_filename(filename: str):
 
 
 def list_olympiads(user: User | None):
+    """Список олимпиад. Для вошедшего пользователя — только доступные
+    по классу (чужие классы вообще не показываются). Гость без входа
+    видит весь каталог: какой у него класс, сервер ещё не знает."""
     result = []
     for f in sorted(OLYMPIADS_DIR.iterdir()):
         if not (f.is_file() and f.suffix.lower() == ".html"):
@@ -172,11 +175,10 @@ def list_olympiads(user: User | None):
         info["reason"] = None
         if user:
             if info["grade"] is None:
-                info["available"] = False
-                info["reason"] = "Класс олимпиады не определён"
-            elif info["grade"] != user.grade:
-                info["available"] = False
-                info["reason"] = f"Только для {info['grade']} класса"
+                # Класс не определить — вошедшему такую не показываем вовсе
+                continue
+            if info["grade"] != user.grade:
+                continue  # чужой класс просто пропускаем
         result.append(info)
     return result
 
@@ -1637,6 +1639,5 @@ def all_achievements(request: Request, db: Session = Depends(get_db)):
         "page_title": "Все достижения",
         "achievements": all_ach
     })
-
 
 # https://chat.deepseek.com/share/22jvdiogf2xiy2v8jf
