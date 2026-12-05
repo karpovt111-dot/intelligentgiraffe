@@ -1121,33 +1121,38 @@ WAITING_PAGE_TMPL = """<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Интеллектуальный жирафик — оплата</title>
 <style>
-  body {{ margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
-         background: #10151f; color: #e8e8ef; font-family: -apple-system, 'Segoe UI', Roboto, Arial, sans-serif; }}
-  .card {{ max-width: 420px; padding: 32px; margin: 20px; border-radius: 16px; text-align: center;
-           background: #1a2233; box-shadow: 0 8px 30px rgba(0,0,0,.35); }}
-  .icon {{ font-size: 44px; }}
-  h1 {{ font-size: 20px; margin: 12px 0; }}
-  p {{ color: #a9b3c6; font-size: 15px; line-height: 1.5; }}
-  a.btn {{ display: inline-block; margin-top: 14px; padding: 10px 22px; border-radius: 10px;
-           background: #f5a623; color: #16181d; font-weight: 600; text-decoration: none; }}
-  .spin {{ display: inline-block; width: 26px; height: 26px; margin-bottom: 6px;
-           border: 3px solid #f5a62355; border-top-color: #f5a623; border-radius: 50%;
-           animation: r 1s linear infinite; }}
-  @keyframes r {{ to {{ transform: rotate(360deg); }} }}
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+         background: #10151f; color: #e8e8ef; font-family: -apple-system, 'Segoe UI', Roboto, Arial, sans-serif; }
+  .card { max-width: 420px; padding: 32px; margin: 20px; border-radius: 16px; text-align: center;
+          background: #1a2233; box-shadow: 0 8px 30px rgba(0,0,0,.35); }
+  .icon { font-size: 44px; }
+  h1 { font-size: 20px; margin: 12px 0; }
+  p { color: #a9b3c6; font-size: 15px; line-height: 1.5; }
+  .btn-row { margin-top: 14px; }
+  a.btn { display: inline-block; padding: 10px 22px; border-radius: 10px;
+          background: #f5a623; color: #16181d; font-weight: 600; text-decoration: none; }
+  a.btn.ghost { background: transparent; color: #f5a623; border: 1px solid #f5a62355; margin-left: 8px; }
+  .spin { display: inline-block; width: 26px; height: 26px; margin-bottom: 6px;
+          border: 3px solid #f5a62355; border-top-color: #f5a623; border-radius: 50%;
+          animation: r 1s linear infinite; }
+  @keyframes r { to { transform: rotate(360deg); } }
 </style>
 </head>
 <body>
 <div class="card">
-  <div class="icon">{icon}</div>
-  <h1>{title}</h1>
-  <p>{text}</p>
+  <div class="icon">__ICON__</div>
+  <h1>__TITLE__</h1>
+  <p>__TEXT__</p>
   <div class="spin" id="spin"></div>
   <br>
-  <a class="btn" id="dl" href="{dl_url}">⬇ Скачать награду</a>
+  <div class="btn-row">
+    <a class="btn" id="dl" href="__DL_URL__">⬇ Скачать награду</a>
+    <a class="btn ghost" href="/profile">Вернуться на сайт</a>
+  </div>
 </div>
 <script>
   var DONE = false;
-  function triggerDownload() {{
+  function triggerDownload() {
     if (DONE) return;
     DONE = true;
     var a = document.createElement('a');
@@ -1158,8 +1163,8 @@ WAITING_PAGE_TMPL = """<!DOCTYPE html>
     a.remove();
     var s = document.getElementById('spin');
     if (s) s.remove();
-  }}
-  {script}
+  }
+  __SCRIPT__
 </script>
 </body>
 </html>"""
@@ -1173,11 +1178,10 @@ def _download_url(filename: str) -> str:
 def payment_return(request: Request, order_id: int, db: Session = Depends(get_db)):
     """Страница возврата с оплаты ЮKassa.
 
-    Если платёж уже подтверждён — сразу отдаём страницу, которая
-    автоматически запускает скачивание PDF.
-    Если вебхук ещё не дошёл — страница ожидания сама опрашивает
-    статус каждые 2.5 секунды и запускает скачивание, как только
-    платёж подтвердится.
+    Если платёж уже подтверждён — запускаем скачивание и через несколько
+    секунд возвращаем пользователя на сайт (в профиль).
+    Если вебхук ещё не дошёл — страница ожидания опрашивает статус
+    каждые 2.5 секунды и после скачивания тоже возвращает на сайт.
     """
     user = get_current_user(request, db)
     if not user:
@@ -1193,24 +1197,31 @@ def payment_return(request: Request, order_id: int, db: Session = Depends(get_db
     res_row = db.query(OlympiadResult).filter(OlympiadResult.id == order.result_id).first()
     dl_url = _download_url(res_row.filename) if res_row and res_row.filename else "/profile"
 
-    print(f"PAYMENT RETURN v8: order={order.id} status={order.status}")
+    print(f"PAYMENT RETURN v12: order={order.id} status={order.status}")
+
+    # Уходить со страницы можно только после того, как скачивание успело начаться:
+    # даём браузеру ~3 секунды запаса после клика по скрытой ссылке.
+    REDIRECT_DELAY_PAID = 4500    # после старта скачивания на уже оплаченном заказе
+    REDIRECT_DELAY_POLL = 3500    # после старта скачивания при опросе статуса
 
     if order.status == "paid":
-        html = WAITING_PAGE_TMPL.format(
-            icon="🎉",
-            title="Оплата прошла успешно!",
-            text="Скачивание награды начнётся автоматически через секунду. Если файл не скачался — нажмите кнопку ниже.",
-            dl_url=dl_url,
-            script="window.setTimeout(triggerDownload, 1200);",
+        script = (
+            "window.setTimeout(triggerDownload, 1200);\n"
+            "  window.setTimeout(function () { window.location.href = '/profile'; }, %d);"
+            % REDIRECT_DELAY_PAID
+        )
+        html = (
+            WAITING_PAGE_TMPL
+            .replace("__ICON__", "🎉")
+            .replace("__TITLE__", "Оплата прошла успешно!")
+            .replace("__TEXT__", "Скачивание награды начнётся автоматически. "
+                                 "Через несколько секунд вы вернётесь на сайт.")
+            .replace("__DL_URL__", dl_url)
+            .replace("__SCRIPT__", script)
         )
         return HTMLResponse(html)
 
-    html = WAITING_PAGE_TMPL.format(
-        icon="⏳",
-        title="Платёж обрабатывается",
-        text="Мы уже проверяем статус оплаты. Как только ЮKassa подтвердит платёж — файл скачается автоматически. Обычно это занимает несколько секунд.",
-        dl_url=dl_url,
-        script="""
+    script = """
   function poll() {
     fetch('/payment/status/%d')
       .then(function (r) { return r.json(); })
@@ -1219,7 +1230,8 @@ def payment_return(request: Request, order_id: int, db: Session = Depends(get_db
           triggerDownload();
           document.querySelector('h1').textContent = 'Оплата прошла успешно!';
           document.querySelector('.icon').textContent = '🎉';
-          document.querySelector('p').textContent = 'Файл скачан. Он также доступен в профиле — вкладка «Портфолио».';
+          document.querySelector('p').textContent = 'Файл скачан. Через несколько секунд вы вернётесь на сайт.';
+          window.setTimeout(function () { window.location.href = '/profile'; }, %d);
         } else {
           window.setTimeout(poll, 2500);
         }
@@ -1227,7 +1239,16 @@ def payment_return(request: Request, order_id: int, db: Session = Depends(get_db
       .catch(function () { window.setTimeout(poll, 3000); });
   }
   window.setTimeout(poll, 1500);
-""" % order_id,
+""" % (order_id, REDIRECT_DELAY_POLL)
+
+    html = (
+        WAITING_PAGE_TMPL
+        .replace("__ICON__", "⏳")
+        .replace("__TITLE__", "Платёж обрабатывается")
+        .replace("__TEXT__", "Мы уже проверяем статус оплаты. Как только ЮKassa подтвердит "
+                             "платёж — файл скачается автоматически. Обычно это занимает несколько секунд.")
+        .replace("__DL_URL__", dl_url)
+        .replace("__SCRIPT__", script)
     )
     return HTMLResponse(html)
 
@@ -1639,6 +1660,5 @@ def all_achievements(request: Request, db: Session = Depends(get_db)):
         "page_title": "Все достижения",
         "achievements": all_ach
     })
-
 
 # https://chat.deepseek.com/share/22jvdiogf2xiy2v8jf
